@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { Agent, AgentNotFoundError, AuthenticationError, Cursor } from '@cursor/sdk'
+import {
+  Agent,
+  AgentNotFoundError,
+  AuthenticationError,
+  Cursor,
+  createAgentPlatform
+} from '@cursor/sdk'
 import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { configOptions, initialSelection, modelCatalog, sdkModel, setOption } from './models.mjs'
 import { acpMcpServers, mcpForRun } from './mcp-servers.mjs'
@@ -79,13 +85,11 @@ export function createCursorAgent(access, account) {
     return session
   }
 
-  async function sdkOptions(session) {
+  async function workspaceOptions(session) {
     const sandbox = process.env.ORCA_CURSOR_SDK_SANDBOX !== '0'
     const tools = process.env.ORCA_CURSOR_SDK_TOOLS
     return {
       ...access,
-      model: session.model,
-      mode: session.selection.mode,
       mcpServers: await mcpForRun(session.cwd, settingSources, session.mcpServers),
       ...(tools !== undefined
         ? {
@@ -99,14 +103,33 @@ export function createCursorAgent(access, account) {
         cwd: session.cwd,
         settingSources,
         sandboxOptions: { enabled: sandbox },
-        autoReview: sandbox,
-        store: agentStore(session.id)
+        autoReview: sandbox
       }
     }
   }
 
+  function warmWorkspace(session) {
+    const warming = workspaceOptions(session)
+      .then(async (options) => {
+        const platform = await createAgentPlatform({
+          localStore: agentStore(session.id),
+          workspaceRef: session.cwd
+        })
+        return platform.prewarmLocalWorkspace(options)
+      })
+      .catch(() => undefined)
+    let releasing
+    return () => (releasing ??= warming.then((release) => release?.()).catch(() => undefined))
+  }
+
   async function openAgent(session) {
-    const options = await sdkOptions(session)
+    const workspace = await workspaceOptions(session)
+    const options = {
+      ...workspace,
+      model: session.model,
+      mode: session.selection.mode,
+      local: { ...workspace.local, store: agentStore(session.id) }
+    }
     const config = { model: options.model, mode: options.mode, mcpServers: options.mcpServers }
     if (session.agent && isDeepStrictEqual(session.agent.config, config)) {
       return session.agent.handle
@@ -143,6 +166,40 @@ export function createCursorAgent(access, account) {
     const agent = session.agent
     session.agent = undefined
     await agent?.handle[Symbol.asyncDispose]()
+  }
+
+  async function closeSession(session) {
+    await Promise.all([closeAgent(session), session.releaseWarmup()])
+  }
+
+  async function registerSession(session, client) {
+    // Start the workspace executor while the session requests the model catalog.
+    session.releaseWarmup = warmWorkspace(session)
+    try {
+      const models = await getCatalog()
+      const previous = session.selection
+      if (!previous) {
+        session.selection = initialSelection(models, configuredModel)
+      } else if (!models.some(({ id }) => id === previous.model)) {
+        session.selection = { ...initialSelection(models), mode: previous.mode }
+      }
+      session.model = sdkModel(models, session.selection)
+      if (!previous) {
+        await persist(session, session.selection)
+      }
+      const description = await describe(session, client)
+      if (closing) {
+        throw new Error('The Cursor SDK connection is closed')
+      }
+      if (sessions.has(session.id)) {
+        throw RequestError.invalidParams(undefined, 'Session already loaded')
+      }
+      sessions.set(session.id, session)
+      return description
+    } catch (error) {
+      void session.releaseWarmup()
+      throw error
+    }
   }
 
   async function describe(session, ctx) {
@@ -229,47 +286,30 @@ export function createCursorAgent(access, account) {
     async () => modelCatalog(await getCatalog())
   )
   app.onRequest('session/new', async ({ params: { cwd, mcpServers }, client }) => {
-    const models = await getCatalog()
-    const selection = initialSelection(models, configuredModel)
     const agentId = `agent-${randomUUID()}`
     const id = sdkSessionId(agentId)
     const session = {
       id,
       agentId,
       cwd: await workspace(cwd),
-      selection,
-      model: sdkModel(models, selection),
       created: false,
       mcpServers: acpMcpServers(mcpServers),
       saving: Promise.resolve()
     }
-    await persist(session, selection)
-    sessions.set(id, session)
-    return { sessionId: id, ...(await describe(session, client)) }
+    return { sessionId: id, ...(await registerSession(session, client)) }
   })
   app.onRequest('session/load', async ({ params: { sessionId, cwd, mcpServers }, client }) => {
     if (sessions.has(sessionId)) {
       throw RequestError.invalidParams(undefined, 'Session already loaded')
     }
     const record = await loadSession(sessionId, await workspace(cwd), account)
-    const models = await getCatalog()
-    const selection = models.some(({ id }) => id === record.selection.model)
-      ? record.selection
-      : { ...initialSelection(models), mode: record.selection.mode }
     const session = {
       ...record,
-      selection,
       id: sessionId,
-      model: sdkModel(models, selection),
       mcpServers: acpMcpServers(mcpServers),
       saving: Promise.resolve()
     }
-    if (sessions.has(sessionId)) {
-      throw RequestError.invalidParams(undefined, 'Session already loaded')
-    }
-    const description = await describe(session, client)
-    sessions.set(sessionId, session)
-    return description
+    return registerSession(session, client)
   })
   app.onRequest('session/set_config_option', ({ params: { sessionId, configId, value } }) =>
     changeConfig(sessionId, configId, value)
@@ -324,6 +364,7 @@ export function createCursorAgent(access, account) {
             mode: session.selection.mode,
             local: { onMcpElicitation: mcpElicitation(client, cancelled) }
           })
+      void session.releaseWarmup()
       cancel = () => {
         void operation.run.cancel().catch(() => undefined)
       }
@@ -376,7 +417,7 @@ export function createCursorAgent(access, account) {
     }
     session.closed = true
     try {
-      await closeAgent(session)
+      await closeSession(session)
     } finally {
       sessions.delete(sessionId)
     }
@@ -391,7 +432,7 @@ export function createCursorAgent(access, account) {
         for (const session of sessions.values()) {
           session.operation?.controller.abort()
         }
-        await Promise.allSettled(Array.from(sessions.values(), closeAgent))
+        await Promise.allSettled(Array.from(sessions.values(), closeSession))
       }
     }
   }
