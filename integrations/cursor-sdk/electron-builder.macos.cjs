@@ -24,7 +24,10 @@ module.exports = {
     await orca.afterPack(context)
     const sdk = join(context.appOutDir, 'Orca.app', 'Contents', 'Resources', 'cursor-sdk')
     // Electron Builder's file matcher excludes nested node_modules from extraResources.
-    await cp(join(__dirname, 'node_modules'), join(sdk, 'node_modules'), { recursive: true })
+    await cp(join(__dirname, 'node_modules'), join(sdk, 'node_modules'), {
+      recursive: true,
+      verbatimSymlinks: true
+    })
     await chmod(join(sdk, 'cursor-sdk'), 0o755)
   }
 }
