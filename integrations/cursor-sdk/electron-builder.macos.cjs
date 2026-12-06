@@ -1,4 +1,4 @@
-const { chmod } = require('node:fs/promises')
+const { chmod, cp } = require('node:fs/promises')
 const { join } = require('node:path')
 const orca = require('../../config/electron-builder.config.cjs')
 
@@ -15,16 +15,16 @@ module.exports = {
       {
         from: 'integrations/cursor-sdk',
         to: 'cursor-sdk',
-        filter: ['cursor-sdk', '*.mjs', 'README.md', 'package.json', 'node_modules/**/*']
+        filter: ['cursor-sdk', '*.mjs', 'README.md', 'package.json']
       }
     ]
   },
   dmg: { ...orca.dmg, artifactName: 'orca-cursor-sdk-macos-${arch}.${ext}' },
   async afterPack(context) {
     await orca.afterPack(context)
-    await chmod(
-      join(context.appOutDir, 'Orca.app', 'Contents', 'Resources', 'cursor-sdk', 'cursor-sdk'),
-      0o755
-    )
+    const sdk = join(context.appOutDir, 'Orca.app', 'Contents', 'Resources', 'cursor-sdk')
+    // Electron Builder's file matcher excludes nested node_modules from extraResources.
+    await cp(join(__dirname, 'node_modules'), join(sdk, 'node_modules'), { recursive: true })
+    await chmod(join(sdk, 'cursor-sdk'), 0o755)
   }
 }
