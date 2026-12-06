@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { Agent, AgentNotFoundError, AuthenticationError, Cursor } from '@cursor/sdk'
 import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { configOptions, initialSelection, modelCatalog, sdkModel, setOption } from './models.mjs'
@@ -54,6 +55,7 @@ function mcpElicitation(ctx, signal) {
 
 export function createCursorAgent(access, account) {
   const sessions = new Map()
+  let closing = false
   const configuredModel = process.env.ORCA_CURSOR_SDK_MODEL
   const settingSources = (
     process.env.ORCA_CURSOR_SDK_SETTING_SOURCES ?? 'project,user,team,mdm,plugins'
@@ -71,7 +73,7 @@ export function createCursorAgent(access, account) {
 
   function getSession(id) {
     const session = sessions.get(id)
-    if (!session) {
+    if (!session || session.closed) {
       throw RequestError.sessionNotFound(id)
     }
     return session
@@ -105,6 +107,25 @@ export function createCursorAgent(access, account) {
 
   async function openAgent(session) {
     const options = await sdkOptions(session)
+    const config = { model: options.model, mode: options.mode, mcpServers: options.mcpServers }
+    if (session.agent && isDeepStrictEqual(session.agent.config, config)) {
+      return session.agent.handle
+    }
+    await closeAgent(session)
+    if (closing) {
+      throw new Error('The Cursor SDK connection is closed')
+    }
+    const handle = await restoreAgent(session, options)
+    if (closing) {
+      await handle[Symbol.asyncDispose]()
+      throw new Error('The Cursor SDK connection is closed')
+    }
+    // Keep local runtime and MCP connections alive between turns of the same chat.
+    session.agent = { config, handle }
+    return handle
+  }
+
+  async function restoreAgent(session, options) {
     if (session.created) {
       return Agent.resume(session.agentId, options)
     }
@@ -116,6 +137,12 @@ export function createCursorAgent(access, account) {
       }
       return Agent.create({ ...options, agentId: session.agentId })
     }
+  }
+
+  async function closeAgent(session) {
+    const agent = session.agent
+    session.agent = undefined
+    await agent?.handle[Symbol.asyncDispose]()
   }
 
   async function describe(session, ctx) {
@@ -260,6 +287,7 @@ export function createCursorAgent(access, account) {
     session.operation = operation
     let handle
     let cancel
+    let completed = false
     const update = (update) => client.notify('session/update', { sessionId, update })
     const cancelled = AbortSignal.any([signal, operation.controller.signal])
     try {
@@ -317,6 +345,7 @@ export function createCursorAgent(access, account) {
           content: { type: 'text', text: result.result }
         })
       }
+      completed = true
       return { stopReason: 'end_turn' }
     } catch (error) {
       if (cancelled.aborted) {
@@ -328,7 +357,9 @@ export function createCursorAgent(access, account) {
         if (cancel) {
           cancelled.removeEventListener('abort', cancel)
         }
-        await handle?.[Symbol.asyncDispose]()
+        if (handle && !completed) {
+          await closeAgent(session)
+        }
       } finally {
         session.operation = undefined
       }
@@ -338,13 +369,30 @@ export function createCursorAgent(access, account) {
     const operation = sessions.get(sessionId)?.operation
     operation?.controller.abort()
   })
-  app.onRequest('session/close', ({ params: { sessionId } }) => {
+  app.onRequest('session/close', async ({ params: { sessionId } }) => {
     const session = getSession(sessionId)
     if (session.operation) {
       throw RequestError.invalidParams(undefined, 'The Cursor SDK session is busy')
     }
-    sessions.delete(sessionId)
+    session.closed = true
+    try {
+      await closeAgent(session)
+    } finally {
+      sessions.delete(sessionId)
+    }
     return {}
   })
-  return app
+  return {
+    async connect(wire) {
+      try {
+        await app.connect(wire).closed
+      } finally {
+        closing = true
+        for (const session of sessions.values()) {
+          session.operation?.controller.abort()
+        }
+        await Promise.allSettled(Array.from(sessions.values(), closeAgent))
+      }
+    }
+  }
 }

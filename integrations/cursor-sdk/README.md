@@ -5,14 +5,8 @@ Orca launches this ACP adapter through the existing Cursor **Command** setting. 
 ## Setup
 
 1. On the machine running the Orca session, install Node.js 22.13 or newer and run `npm ci` in `integrations/cursor-sdk`.
-2. Run `node cursor-sdk.mjs login` from that directory to sign in to the Cursor SDK. Run `node cursor-sdk.mjs status` to check the SDK login. For API-key authentication, start Node with `--env-file=/absolute/path/cursor-sdk.env` before the script. Put `CURSOR_API_KEY` in that file, outside the repository, with owner-only permissions.
-3. In Orca settings, set the Cursor **Command** to the absolute Node and script paths. Use the **Chat** surface when launching Cursor in a workspace. Orca supplies the ACP arguments.
-
-```text
-"/absolute/path/to/node" "/absolute/path/to/orca-cursor-sdk/integrations/cursor-sdk/cursor-sdk.mjs"
-```
-
-With an API key file, the command is:
+2. Store your API key as `CURSOR_API_KEY=your_key` in an env file outside the repository with owner-only permissions (`chmod 600`).
+3. In Orca settings, set the Cursor **Command** to the following, using your own absolute paths. Open a Cursor **Chat** in a workspace. Orca supplies the ACP arguments.
 
 ```text
 "/absolute/path/to/node" --env-file="/absolute/path/cursor-sdk.env" "/absolute/path/to/orca-cursor-sdk/integrations/cursor-sdk/cursor-sdk.mjs"
@@ -20,13 +14,23 @@ With an API key file, the command is:
 
 ## macOS installer
 
-The GitHub Actions workflow packages the adapter and its dependencies in the Apple Silicon DMG. After installing `Orca.app` in Applications, run the bundled command with `login` to sign in, then set the Cursor **Command** to the same command without arguments.
+The Apple Silicon DMG bundles Node.js and the adapter. After installing `Orca.app` in Applications, set the Cursor **Command** to the following and replace `/absolute/path/cursor-sdk.env` with your private env file path.
+
+For a paired Orca host, save the command in that host's settings and use the absolute path on that machine. Orca passes `--env-file` directly to Node, so write out the home directory in the path, for example `/Users/yourname/cursor-sdk.env`.
+
+```text
+"/Applications/Orca.app/Contents/Helpers/Orca Agents.app/Contents/MacOS/Orca Agents" --env-file="/absolute/path/cursor-sdk.env" "/Applications/Orca.app/Contents/Resources/cursor-sdk/cursor-sdk.mjs"
+```
+
+The DMG uses ad hoc signing and has no Apple notarization.
+
+## Optional SDK browser sign-in
+
+`Cursor.auth.login()` opens a browser to issue and store an SDK API key. The adapter prioritizes `CURSOR_API_KEY` over that stored key. For a source checkout, run `node cursor-sdk.mjs login` and use the source command above without `--env-file`. For the DMG, run the bundled command below with `login`, then set the Cursor **Command** to that path alone.
 
 ```text
 /Applications/Orca.app/Contents/Resources/cursor-sdk/cursor-sdk
 ```
-
-For API key authentication, set `CURSOR_API_KEY` in the adapter's environment. The DMG uses ad hoc signing and has no Apple notarization.
 
 ## Chat capabilities
 

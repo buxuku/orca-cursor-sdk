@@ -23,7 +23,7 @@ if (args.includes('--version')) {
   const identity = credentials?.email
     ? ['sdk-login', credentials.backendUrl, credentials.email]
     : ['api-key', access.apiKey]
-  await createCursorAgent(access, accountScope(identity, access.teamId)).connect(wire).closed
+  await createCursorAgent(access, accountScope(identity, access.teamId)).connect(wire)
 } else if (args.includes('login') || args.includes('status') || args.includes('logout')) {
   const { Cursor } = await import('@cursor/sdk')
   if (args.includes('login')) {
