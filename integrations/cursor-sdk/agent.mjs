@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto'
+import { Agent, AgentNotFoundError, AuthenticationError, Cursor } from '@cursor/sdk'
+import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable'
+import { configOptions, initialSelection, modelCatalog, sdkModel, setOption } from './models.mjs'
+import { acpMcpServers, mcpForRun } from './mcp-servers.mjs'
+import { sdkPrompt } from './prompt-blocks.mjs'
+import { publishRun } from './run-stream.mjs'
+import { agentStore, loadSession, saveSession, sdkSessionId, workspace } from './session-store.mjs'
+
+const commands = [
+  { name: 'compact', description: 'Summarize this conversation to free context' },
+  {
+    name: 'model-param',
+    description: 'Inspect or set a Cursor model parameter',
+    input: { hint: 'parameter value' }
+  }
+]
+
+function providerError(error) {
+  if (error instanceof RequestError) {
+    return error
+  }
+  if (error instanceof AuthenticationError) {
+    return RequestError.authRequired(undefined, error.message)
+  }
+  return RequestError.internalError(undefined, error.message)
+}
+
+function mcpElicitation(ctx, signal) {
+  return async (request) => {
+    const reply = await ctx
+      .request(
+        'cursor/ask_question',
+        {
+          title: `Connect MCP server ${request.serverName}`,
+          questions: [
+            {
+              id: request.elicitationId,
+              prompt: `${request.message}\n\nOpen ${request.url} in your browser. Continue after completing the sign-in.`,
+              options: [
+                { id: 'accept', label: 'Sign-in completed' },
+                { id: 'decline', label: 'Skip' }
+              ]
+            }
+          ]
+        },
+        { signal }
+      )
+      .catch(() => undefined)
+    const selected = reply?.outcome?.answers?.[0]?.selectedOptionIds
+    return { action: selected?.includes('accept') ? 'accept' : 'decline' }
+  }
+}
+
+export function createCursorAgent(access, account) {
+  const sessions = new Map()
+  const configuredModel = process.env.ORCA_CURSOR_SDK_MODEL
+  const settingSources = (
+    process.env.ORCA_CURSOR_SDK_SETTING_SOURCES ?? 'project,user,team,mdm,plugins'
+  )
+    .split(',')
+    .map((source) => source.trim())
+    .filter(Boolean)
+  let catalog
+  const getCatalog = () =>
+    (catalog ??= Cursor.models.list(access).catch((error) => {
+      catalog = undefined
+      throw providerError(error)
+    }))
+  const app = agent()
+
+  function getSession(id) {
+    const session = sessions.get(id)
+    if (!session) {
+      throw RequestError.sessionNotFound(id)
+    }
+    return session
+  }
+
+  async function sdkOptions(session) {
+    const sandbox = process.env.ORCA_CURSOR_SDK_SANDBOX !== '0'
+    const tools = process.env.ORCA_CURSOR_SDK_TOOLS
+    return {
+      ...access,
+      model: session.model,
+      mode: session.selection.mode,
+      mcpServers: await mcpForRun(session.cwd, settingSources, session.mcpServers),
+      ...(tools !== undefined
+        ? {
+            tools: tools
+              .split(',')
+              .map((tool) => tool.trim())
+              .filter(Boolean)
+          }
+        : {}),
+      local: {
+        cwd: session.cwd,
+        settingSources,
+        sandboxOptions: { enabled: sandbox },
+        autoReview: sandbox,
+        store: agentStore(session.id)
+      }
+    }
+  }
+
+  async function openAgent(session) {
+    const options = await sdkOptions(session)
+    if (session.created) {
+      return Agent.resume(session.agentId, options)
+    }
+    try {
+      return await Agent.resume(session.agentId, options)
+    } catch (error) {
+      if (!(error instanceof AgentNotFoundError)) {
+        throw error
+      }
+      return Agent.create({ ...options, agentId: session.agentId })
+    }
+  }
+
+  async function describe(session, ctx) {
+    const models = await getCatalog()
+    await ctx.notify('session/update', {
+      sessionId: session.id,
+      update: { sessionUpdate: 'available_commands_update', availableCommands: commands }
+    })
+    return { configOptions: configOptions(models, session.selection) }
+  }
+
+  async function changeConfig(sessionId, configId, value) {
+    const session = getSession(sessionId)
+    if (session.operation) {
+      throw RequestError.invalidParams(undefined, 'The Cursor SDK session is busy')
+    }
+    const models = await getCatalog()
+    if (session.operation) {
+      throw RequestError.invalidParams(undefined, 'The Cursor SDK session is busy')
+    }
+    const selection = await storeSelection(session, models, configId, value)
+    return { configOptions: configOptions(models, selection) }
+  }
+
+  async function storeSelection(session, models, id, value) {
+    const save = session.saving.then(async () => {
+      const selection = setOption(models, session.selection, id, value)
+      const model = sdkModel(models, selection)
+      await persist(session, selection)
+      session.selection = selection
+      session.model = model
+      return selection
+    })
+    session.saving = save.then(
+      () => undefined,
+      () => undefined
+    )
+    return save
+  }
+
+  async function modelParameter(session, command, update) {
+    const [, id, value] = command.trim().split(/\s+/, 3)
+    const models = await getCatalog()
+    if (id && value) {
+      if (id === 'model' || id === 'mode') {
+        throw RequestError.invalidParams(undefined, 'Select the model or mode from the chat menu')
+      }
+      await storeSelection(session, models, id, value)
+    }
+    const options = configOptions(models, session.selection).filter(
+      (option) => option.id !== 'model' && option.id !== 'mode'
+    )
+    const text =
+      options
+        .map(
+          ({ id, currentValue, options }) =>
+            `- \`${id}\` = \`${currentValue}\` (${options.map(({ value }) => value).join(', ')})`
+        )
+        .join('\n') || 'This model has no configurable parameters.'
+    await update({
+      sessionUpdate: 'config_option_update',
+      configOptions: configOptions(models, session.selection)
+    })
+    await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  }
+
+  function persist(session, selection) {
+    const { cwd, agentId, created } = session
+    return saveSession(session.id, { cwd, agentId, selection, account, created })
+  }
+
+  app.onRequest('initialize', () => ({
+    protocolVersion: PROTOCOL_VERSION,
+    agentInfo: { name: 'orca-cursor-sdk', title: 'Cursor SDK', version: '0.1.0' },
+    agentCapabilities: {
+      loadSession: true,
+      mcpCapabilities: { http: true, sse: true },
+      promptCapabilities: { image: true, embeddedContext: true }
+    }
+  }))
+  app.onRequest(
+    'cursor/list_available_models',
+    (value) => value,
+    async () => modelCatalog(await getCatalog())
+  )
+  app.onRequest('session/new', async ({ params: { cwd, mcpServers }, client }) => {
+    const models = await getCatalog()
+    const selection = initialSelection(models, configuredModel)
+    const agentId = `agent-${randomUUID()}`
+    const id = sdkSessionId(agentId)
+    const session = {
+      id,
+      agentId,
+      cwd: await workspace(cwd),
+      selection,
+      model: sdkModel(models, selection),
+      created: false,
+      mcpServers: acpMcpServers(mcpServers),
+      saving: Promise.resolve()
+    }
+    await persist(session, selection)
+    sessions.set(id, session)
+    return { sessionId: id, ...(await describe(session, client)) }
+  })
+  app.onRequest('session/load', async ({ params: { sessionId, cwd, mcpServers }, client }) => {
+    if (sessions.has(sessionId)) {
+      throw RequestError.invalidParams(undefined, 'Session already loaded')
+    }
+    const record = await loadSession(sessionId, await workspace(cwd), account)
+    const models = await getCatalog()
+    const selection = models.some(({ id }) => id === record.selection.model)
+      ? record.selection
+      : { ...initialSelection(models), mode: record.selection.mode }
+    const session = {
+      ...record,
+      selection,
+      id: sessionId,
+      model: sdkModel(models, selection),
+      mcpServers: acpMcpServers(mcpServers),
+      saving: Promise.resolve()
+    }
+    if (sessions.has(sessionId)) {
+      throw RequestError.invalidParams(undefined, 'Session already loaded')
+    }
+    const description = await describe(session, client)
+    sessions.set(sessionId, session)
+    return description
+  })
+  app.onRequest('session/set_config_option', ({ params: { sessionId, configId, value } }) =>
+    changeConfig(sessionId, configId, value)
+  )
+  app.onRequest('session/set_mode', async ({ params: { sessionId, modeId } }) => {
+    await changeConfig(sessionId, 'mode', modeId)
+    return {}
+  })
+  app.onRequest('session/prompt', async ({ params: { sessionId, prompt }, client, signal }) => {
+    const session = getSession(sessionId)
+    if (session.operation) {
+      throw RequestError.invalidParams(undefined, 'The Cursor SDK session is busy')
+    }
+    const operation = { controller: new AbortController() }
+    session.operation = operation
+    let handle
+    let cancel
+    const update = (update) => client.notify('session/update', { sessionId, update })
+    const cancelled = AbortSignal.any([signal, operation.controller.signal])
+    try {
+      await session.saving
+      if (cancelled.aborted) {
+        return { stopReason: 'cancelled' }
+      }
+      const message = sdkPrompt(prompt)
+      if (typeof message === 'string' && /^\/model-param(?:\s|$)/.test(message.trim())) {
+        await modelParameter(session, message, update)
+        return { stopReason: 'end_turn' }
+      }
+      handle = await openAgent(session)
+      if (!session.created) {
+        if (handle.agentId !== session.agentId) {
+          throw new Error('Cursor SDK did not honor the requested agent ID')
+        }
+        session.created = true
+        try {
+          await persist(session, session.selection)
+        } catch (error) {
+          session.created = false
+          throw error
+        }
+      }
+      if (cancelled.aborted) {
+        return { stopReason: 'cancelled' }
+      }
+      const compact = typeof message === 'string' && message.trim() === '/compact'
+      operation.run = compact
+        ? await handle.summarize()
+        : await handle.send(message, {
+            model: session.model,
+            mode: session.selection.mode,
+            local: { onMcpElicitation: mcpElicitation(client, cancelled) }
+          })
+      cancel = () => {
+        void operation.run.cancel().catch(() => undefined)
+      }
+      cancelled.addEventListener('abort', cancel, { once: true })
+      if (cancelled.aborted) {
+        cancel()
+      }
+      await publishRun(operation.run, session, update)
+      const result = await operation.run.wait()
+      if (cancelled.aborted || result.status === 'cancelled') {
+        return { stopReason: 'cancelled' }
+      }
+      if (result.status === 'error') {
+        throw new Error(result.error?.message ?? 'The Cursor SDK run failed')
+      }
+      if (compact && result.result) {
+        await update({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: result.result }
+        })
+      }
+      return { stopReason: 'end_turn' }
+    } catch (error) {
+      if (cancelled.aborted) {
+        return { stopReason: 'cancelled' }
+      }
+      throw providerError(error)
+    } finally {
+      try {
+        if (cancel) {
+          cancelled.removeEventListener('abort', cancel)
+        }
+        await handle?.[Symbol.asyncDispose]()
+      } finally {
+        session.operation = undefined
+      }
+    }
+  })
+  app.onNotification('session/cancel', async ({ params: { sessionId } }) => {
+    const operation = sessions.get(sessionId)?.operation
+    operation?.controller.abort()
+  })
+  app.onRequest('session/close', ({ params: { sessionId } }) => {
+    const session = getSession(sessionId)
+    if (session.operation) {
+      throw RequestError.invalidParams(undefined, 'The Cursor SDK session is busy')
+    }
+    sessions.delete(sessionId)
+    return {}
+  })
+  return app
+}

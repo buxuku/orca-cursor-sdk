@@ -1,0 +1,16 @@
+{
+  "name": "orca-cursor-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.1",
+    "@cursor/sdk": "1.5.5"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

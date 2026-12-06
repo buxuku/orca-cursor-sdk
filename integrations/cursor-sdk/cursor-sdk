@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+
+sdk="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+contents="$(cd -- "$sdk/../.." && pwd -P)"
+node="$contents/Helpers/Orca Agents.app/Contents/MacOS/Orca Agents"
+
+if [ -x "$node" ] && "$node" -p "process.versions.node" >/dev/null 2>&1; then
+  exec "$node" "$sdk/cursor-sdk.mjs" "$@"
+fi
+
+export ELECTRON_RUN_AS_NODE=1
+exec "$contents/MacOS/Orca" "$sdk/cursor-sdk.mjs" "$@"
