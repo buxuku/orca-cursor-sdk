@@ -122,17 +122,24 @@ export function createCursorAgent(access, account) {
     return () => (releasing ??= warming.then((release) => release?.()).catch(() => undefined))
   }
 
-  async function openAgent(session) {
+  async function openAgent(session, compact) {
     const workspace = await workspaceOptions(session)
+    const model = session.model
+    const mode = session.selection.mode
+    const cached = session.agent
+    // Regular sends override model and mode per run. summarize() uses the handle's defaults.
+    if (
+      cached &&
+      isDeepStrictEqual(cached.config.mcpServers, workspace.mcpServers) &&
+      (!compact || (isDeepStrictEqual(cached.config.model, model) && cached.config.mode === mode))
+    ) {
+      return cached.handle
+    }
     const options = {
       ...workspace,
-      model: session.model,
-      mode: session.selection.mode,
+      model,
+      mode,
       local: { ...workspace.local, store: agentStore(session.id) }
-    }
-    const config = { model: options.model, mode: options.mode, mcpServers: options.mcpServers }
-    if (session.agent && isDeepStrictEqual(session.agent.config, config)) {
-      return session.agent.handle
     }
     await closeAgent(session)
     if (closing) {
@@ -144,7 +151,7 @@ export function createCursorAgent(access, account) {
       throw new Error('The Cursor SDK connection is closed')
     }
     // Keep local runtime and MCP connections alive between turns of the same chat.
-    session.agent = { config, handle }
+    session.agent = { config: { model, mode, mcpServers: workspace.mcpServers }, handle }
     return handle
   }
 
@@ -340,7 +347,8 @@ export function createCursorAgent(access, account) {
         await modelParameter(session, message, update)
         return { stopReason: 'end_turn' }
       }
-      handle = await openAgent(session)
+      const compact = typeof message === 'string' && message.trim() === '/compact'
+      handle = await openAgent(session, compact)
       if (!session.created) {
         if (handle.agentId !== session.agentId) {
           throw new Error('Cursor SDK did not honor the requested agent ID')
@@ -356,7 +364,6 @@ export function createCursorAgent(access, account) {
       if (cancelled.aborted) {
         return { stopReason: 'cancelled' }
       }
-      const compact = typeof message === 'string' && message.trim() === '/compact'
       operation.run = compact
         ? await handle.summarize()
         : await handle.send(message, {
