@@ -60,21 +60,22 @@ export function CursorSdkAccountsSection({
     }
   }, [environmentId, t])
 
-  const change = async (action: Action): Promise<void> => {
+  const change = (action: Action): void => {
     setBusy(true)
     setError('')
-    try {
-      setStatus(await callApiKey(host.owner, action))
-      setDraft('')
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : t('accounts.cursorSdk.changeFailed', 'Could not update this API key.')
-      )
-    } finally {
-      setBusy(false)
-    }
+    void callApiKey(host.owner, action)
+      .then((next) => {
+        setStatus(next)
+        setDraft('')
+      })
+      .catch((cause: unknown) => {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : t('accounts.cursorSdk.changeFailed', 'Could not update this API key.')
+        )
+      })
+      .finally(() => setBusy(false))
   }
 
   const saved = status?.source === 'saved' || status?.source === 'unreadable'
@@ -111,7 +112,7 @@ export function CursorSdkAccountsSection({
           onSubmit={(event) => {
             event.preventDefault()
             if (draft.trim() && !busy) {
-              void change({ action: 'save', apiKey: draft })
+              change({ action: 'save', apiKey: draft })
             }
           }}
         >
@@ -149,7 +150,7 @@ export function CursorSdkAccountsSection({
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => void change({ action: 'clear' })}
+              onClick={() => change({ action: 'clear' })}
             >
               {t('accounts.cursorSdk.clear', 'Clear')}
             </Button>
