@@ -26691,7 +26691,25 @@
       "keyLabel": "Cursor SDK API key",
       "search": {
         "apiKey": "API key",
-        "models": "models"
+        "models": "models",
+        "mcp": "MCP",
+        "mcpJson": "mcp.json",
+        "tools": "tools",
+        "signIn": "sign in",
+        "elicitation": "elicitation"
+      },
+      "optionsFailed": "Could not read Cursor SDK options. Check the host connection and Orca version.",
+      "optionsSaveFailed": "Could not save this setting.",
+      "userMcp": {
+        "label": "Load global Cursor MCP servers",
+        "description": "Also load every server in ~/.cursor/mcp.json, which Orca cannot limit to a workspace or a bot. Servers from Settings → MCP always load. Applies to chats started afterwards."
+      },
+      "mcpPrompts": {
+        "label": "MCP sign-in and input prompts",
+        "description": "Offering prompts reconnects every MCP server on that turn, which adds about 7 seconds. Applies to chats started afterwards.",
+        "first": "First turn",
+        "always": "Every turn",
+        "off": "Never"
       },
       "statusFailed": "Could not read Cursor SDK status. Check the host connection and Orca version.",
       "changeFailed": "Could not update this API key.",

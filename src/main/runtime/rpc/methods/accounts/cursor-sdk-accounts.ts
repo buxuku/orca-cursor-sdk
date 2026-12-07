@@ -3,7 +3,9 @@ import { defineMethod, notShared } from '../../core'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import {
   CursorSdkApiKeyParams,
-  type CursorSdkApiKeyStatus
+  CursorSdkOptionsParams,
+  type CursorSdkApiKeyStatus,
+  type CursorSdkOptionsStatus
 } from '../../../../../shared/rpc-contract/accounts/cursor-sdk-accounts-params'
 import { resolveHostStructuredAgentLaunchEnvironment } from '../../../agent-session/launch/structured-agent-launch-support'
 import { stopStructuredAgentChats } from '../../../agent-session/lifecycle/structured-agent-chat-stop'
@@ -16,6 +18,11 @@ import {
   saveCursorSdkApiKey,
   clearCursorSdkApiKey
 } from '../../../../cursor-sdk/cursor-sdk-api-key-store'
+import {
+  effectiveCursorSdkOptions,
+  readCursorSdkOptions,
+  saveCursorSdkOptions
+} from '../../../../cursor-sdk/cursor-sdk-options-store'
 import { runAgentModelCatalogListing } from '../../../../native-chat/agent-model-catalog/agent-model-catalog-probe-runner'
 import { agentModelCatalogStore } from '../../../../native-chat/agent-model-catalog/agent-model-catalog-store'
 import { getProfileUserDataPath } from '../../../../orca-profiles/profile-storage-paths'
@@ -35,6 +42,16 @@ async function status(
   const source =
     saved ?? ((await launchEnvironment(runtime)).CURSOR_API_KEY?.trim() ? 'environment' : 'missing')
   return { available, source }
+}
+
+async function optionsStatus(
+  runtime: OrcaRuntimeService,
+  stateDirectory: string
+): Promise<CursorSdkOptionsStatus> {
+  return effectiveCursorSdkOptions(
+    await readCursorSdkOptions(stateDirectory),
+    await launchEnvironment(runtime)
+  )
 }
 
 async function verifyKey(apiKey: string, runtime: OrcaRuntimeService): Promise<void> {
@@ -86,6 +103,22 @@ export const CURSOR_SDK_ACCOUNT_METHODS = [
         )
       }
       return status(runtime, stateDirectory)
+    }
+  }),
+  defineMethod({
+    name: 'accounts.cursorSdkOptions',
+    ...notShared('accounts-admin'),
+    params: CursorSdkOptionsParams,
+    handler: async (params, { runtime }) => {
+      const stateDirectory = getProfileUserDataPath()
+      if (params.action === 'save') {
+        const { userMcp, mcpElicitation } = params
+        await saveCursorSdkOptions(stateDirectory, {
+          ...(userMcp === undefined ? {} : { userMcp }),
+          ...(mcpElicitation === undefined ? {} : { mcpElicitation })
+        })
+      }
+      return optionsStatus(runtime, stateDirectory)
     }
   })
 ] as const

@@ -671,6 +671,7 @@
     "accounts.cancelClaudeSignIn",
     "accounts.consumeCodexResetCredit",
     "accounts.cursorSdkApiKey",
+    "accounts.cursorSdkOptions",
     "accounts.deepseekClearApiKey",
     "accounts.deepseekCredentialsStatus",
     "accounts.deepseekSaveApiKey",

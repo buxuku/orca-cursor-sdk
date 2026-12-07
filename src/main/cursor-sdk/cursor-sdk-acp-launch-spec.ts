@@ -9,6 +9,7 @@ import { AcpLaunchGate } from '../acp/launch/acp-launch-gate'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { CURSOR_LAUNCH_SPEC } from '../cursor/cursor-acp-launch-spec'
 import { readCursorSdkApiKey } from './cursor-sdk-api-key-store'
+import { cursorSdkOptionsEnvironment, readCursorSdkOptions } from './cursor-sdk-options-store'
 import { readLegacyCursorSdkEnvironment } from './cursor-sdk-legacy-command'
 
 export async function bundledCursorSdkCommand() {
@@ -52,6 +53,7 @@ const sdkEnvironment: NonNullable<AcpLaunchSpec['launchEnvironment']> = async ({
   const apiKey = await readCursorSdkApiKey(stateDirectory)
   return {
     ...(apiKey || env.CURSOR_API_KEY ? { CURSOR_API_KEY: apiKey || env.CURSOR_API_KEY } : {}),
+    ...cursorSdkOptionsEnvironment(await readCursorSdkOptions(stateDirectory)),
     ELECTRON_RUN_AS_NODE: '1',
     ORCA_CURSOR_SDK_REQUIRE_API_KEY: '1'
   }

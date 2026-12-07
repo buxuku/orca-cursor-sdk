@@ -9,6 +9,7 @@ import { Input } from '../../../ui/input'
 import { SettingsGroup } from '../../section-layout/SettingsGroup'
 import { getAccountsCursorSdkSearchEntries } from '../accounts-cursor-sdk-search'
 import { SearchableSetting } from '../../section-layout/SearchableSetting'
+import { CursorSdkOptionsSettings } from './CursorSdkOptionsSettings'
 import type { UsageCredentialHost } from '../usage/usage-credential-host'
 
 type Action = { action: 'status' | 'clear' } | { action: 'save'; apiKey: string }
@@ -166,6 +167,7 @@ export function CursorSdkAccountsSection({
           )}
         </form>
       </SearchableSetting>
+      {status?.available && <CursorSdkOptionsSettings host={host} />}
     </SettingsGroup>
   )
 }

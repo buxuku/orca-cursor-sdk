@@ -120,7 +120,10 @@ import {
   AntigravityLoginUnsubscribeParams,
   AntigravityUnheldTerminalsParams
 } from './accounts/antigravity-accounts-params'
-import { CursorSdkApiKeyParams } from './accounts/cursor-sdk-accounts-params'
+import {
+  CursorSdkApiKeyParams,
+  CursorSdkOptionsParams
+} from './accounts/cursor-sdk-accounts-params'
 import {
   UsageCredentialApiKeyParams,
   UsageCredentialSessionCookieParams
@@ -1233,6 +1236,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'accounts.cancelClaudeSignIn': FinishClaudeSignInParams,
   'accounts.consumeCodexResetCredit': ConsumeCodexResetCreditParams,
   'accounts.cursorSdkApiKey': CursorSdkApiKeyParams,
+  'accounts.cursorSdkOptions': CursorSdkOptionsParams,
   'accounts.deepseekClearApiKey': null,
   'accounts.deepseekCredentialsStatus': null,
   'accounts.deepseekSaveApiKey': UsageCredentialApiKeyParams,

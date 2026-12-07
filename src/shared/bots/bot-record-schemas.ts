@@ -33,6 +33,7 @@ export const BOT_AGENTS = [
   'omp',
   'pi',
   'cursor',
+  'cursor-sdk',
   'hermes',
   'copilot',
   'opencode2',
