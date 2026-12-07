@@ -58,12 +58,11 @@ jobs:
           launcher="$app/Contents/Resources/cursor-sdk/cursor-sdk"
           test -x "$launcher"
           codesign --verify "$app"
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' |
-            "$launcher" acp > "$RUNNER_TEMP/cursor-acp.jsonl"
-          jq -es 'any(.[]; .id == 1 and .result.agentInfo.name == "orca-cursor-sdk")' "$RUNNER_TEMP/cursor-acp.jsonl"
-          printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"cursor/list_available_models","params":{}}' |
-            env -u CURSOR_API_KEY ORCA_CURSOR_SDK_REQUIRE_API_KEY=1 "$launcher" acp > "$RUNNER_TEMP/cursor-auth.jsonl"
-          jq -es 'any(.[]; .id == 2 and .error.code == -32000)' "$RUNNER_TEMP/cursor-auth.jsonl"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"cursor/list_available_models","params":{}}' |
+            env -u CURSOR_API_KEY ORCA_CURSOR_SDK_REQUIRE_API_KEY=1 "$launcher" acp > "$RUNNER_TEMP/cursor-acp.jsonl"
+          jq -es 'any(.[]; .id == 1 and .result.agentInfo.name == "orca-cursor-sdk") and any(.[]; .id == 2 and .error.code == -32000)' "$RUNNER_TEMP/cursor-acp.jsonl"
           hdiutil verify dist/orca-cursor-sdk-macos-arm64.dmg
           (cd dist && shasum -a 256 orca-cursor-sdk-macos-arm64.dmg > orca-cursor-sdk-macos-arm64.dmg.sha256)
 
