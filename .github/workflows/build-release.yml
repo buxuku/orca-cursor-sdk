@@ -236,8 +236,8 @@ jobs:
 
   tap:
     needs: [plan, release]
-    # Also runs on its own when the plan found a stale tap and no release was needed.
-    if: ${{ !cancelled() && !failure() && needs.plan.outputs.tap_tag != '' }}
+    # Also runs on its own when the plan found a stale tap and no release was planned; a skipped release after a failed build must not reach here.
+    if: ${{ !cancelled() && needs.plan.outputs.tap_tag != '' && (needs.release.result == 'success' || (needs.release.result == 'skipped' && needs.plan.outputs.publish != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
