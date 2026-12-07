@@ -28,7 +28,10 @@ function providerError(error) {
     return error
   }
   if (error instanceof AuthenticationError) {
-    return RequestError.authRequired(undefined, error.message)
+    return RequestError.authRequired(
+      undefined,
+      'Cursor SDK authentication failed. Check the API key on this host.'
+    )
   }
   return RequestError.internalError(undefined, error.message)
 }
@@ -59,7 +62,7 @@ function mcpElicitation(ctx, signal) {
   }
 }
 
-export function createCursorAgent(access, account) {
+export function createCursorAgent(access, account, { requiresKey = false } = {}) {
   const sessions = new Map()
   let closing = false
   const configuredModel = process.env.ORCA_CURSOR_SDK_MODEL
@@ -70,11 +73,18 @@ export function createCursorAgent(access, account) {
     .map((source) => source.trim())
     .filter(Boolean)
   let catalog
-  const getCatalog = () =>
-    (catalog ??= Cursor.models.list(access).catch((error) => {
+  const getCatalog = async () => {
+    if (requiresKey && !access.apiKey) {
+      throw RequestError.authRequired(
+        undefined,
+        'Set a Cursor SDK API key in Settings → Accounts on this host.'
+      )
+    }
+    return (catalog ??= Cursor.models.list(access).catch((error) => {
       catalog = undefined
       throw providerError(error)
     }))
+  }
   const app = agent()
 
   function getSession(id) {

@@ -2,10 +2,7 @@ name: Orca Cursor SDK macOS
 
 on:
   push:
-    branches: [main]
-    paths:
-      - .github/workflows/cursor-sdk-macos.yml
-      - integrations/cursor-sdk/**
+    branches: [cursor-sdk]
   workflow_dispatch:
 
 permissions:
@@ -19,49 +16,32 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
-      - name: Check out the Cursor SDK integration
+      - name: Check out the Orca fork
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: Check out Orca v1.4.291
-        uses: actions/checkout@v6
-        with:
-          repository: stablyai/orca
-          ref: 98bb6c116ee9f2844960515b787a1bfa1e281056
-          path: orca
-          persist-credentials: false
-
-      - name: Stage the integration
-        run: |
-          mkdir -p orca/integrations
-          cp -R integrations/cursor-sdk orca/integrations/
 
       - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
-        with:
-          working-directory: orca
 
       - uses: actions/setup-node@v6
         with:
-          node-version-file: orca/package.json
+          node-version-file: package.json
           package-manager-cache: false
 
       - name: Install Orca dependencies
-        working-directory: orca
         run: pnpm install --frozen-lockfile
 
       - name: Install mobile web dependencies
-        working-directory: orca/mobile
+        working-directory: mobile
         run: pnpm install --frozen-lockfile
 
       - name: Install and test the adapter
-        working-directory: orca/integrations/cursor-sdk
+        working-directory: integrations/cursor-sdk
         run: |
           npm ci
           npm test
 
       - name: Build and package Orca
-        working-directory: orca
         run: |
           pnpm run build:release
           pnpm run ensure:electron-runtime
@@ -73,7 +53,6 @@ jobs:
           pnpm exec electron-builder --config integrations/cursor-sdk/electron-builder.macos.cjs --mac dmg --arm64 --publish never
 
       - name: Verify the installer and packaged ACP bridge
-        working-directory: orca
         run: |
           app="dist/mac-arm64/Orca.app"
           launcher="$app/Contents/Resources/cursor-sdk/cursor-sdk"
@@ -82,6 +61,9 @@ jobs:
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' |
             "$launcher" acp > "$RUNNER_TEMP/cursor-acp.jsonl"
           jq -es 'any(.[]; .id == 1 and .result.agentInfo.name == "orca-cursor-sdk")' "$RUNNER_TEMP/cursor-acp.jsonl"
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"cursor/list_available_models","params":{}}' |
+            env -u CURSOR_API_KEY ORCA_CURSOR_SDK_REQUIRE_API_KEY=1 "$launcher" acp > "$RUNNER_TEMP/cursor-auth.jsonl"
+          jq -es 'any(.[]; .id == 2 and .error.code == -32000)' "$RUNNER_TEMP/cursor-auth.jsonl"
           hdiutil verify dist/orca-cursor-sdk-macos-arm64.dmg
           (cd dist && shasum -a 256 orca-cursor-sdk-macos-arm64.dmg > orca-cursor-sdk-macos-arm64.dmg.sha256)
 
@@ -89,7 +71,7 @@ jobs:
         with:
           name: orca-cursor-sdk-macos-arm64
           path: |
-            orca/dist/orca-cursor-sdk-macos-arm64.dmg
-            orca/dist/orca-cursor-sdk-macos-arm64.dmg.sha256
+            dist/orca-cursor-sdk-macos-arm64.dmg
+            dist/orca-cursor-sdk-macos-arm64.dmg.sha256
           compression-level: 0
           if-no-files-found: error
