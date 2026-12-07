@@ -8,7 +8,14 @@ import {
   createAgentPlatform
 } from '@cursor/sdk'
 import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable'
-import { configOptions, initialSelection, modelCatalog, sdkModel, setOption } from './models.mjs'
+import {
+  configOptions,
+  contextWindow,
+  initialSelection,
+  modelCatalog,
+  sdkModel,
+  setOption
+} from './models.mjs'
 import { acpMcpServers, mcpForRun } from './mcp-servers.mjs'
 import { sdkPrompt } from './prompt-blocks.mjs'
 import { publishRun } from './run-stream.mjs'
@@ -28,7 +35,10 @@ function providerError(error) {
     return error
   }
   if (error instanceof AuthenticationError) {
-    return RequestError.authRequired(undefined, error.message)
+    return RequestError.authRequired(
+      undefined,
+      'Cursor SDK authentication failed. Check the API key on this host.'
+    )
   }
   return RequestError.internalError(undefined, error.message)
 }
@@ -59,22 +69,57 @@ function mcpElicitation(ctx, signal) {
   }
 }
 
-export function createCursorAgent(access, account) {
+// A handler makes the SDK rebuild a per-run MCP lease, respawning and reconnecting every MCP server (~7s/turn).
+function mcpElicitationOptions(session, client, signal) {
+  const mode = process.env.ORCA_CURSOR_SDK_MCP_ELICITATION ?? 'first'
+  const attach = mode === 'always' || (mode !== 'off' && !session.mcpElicitationOffered)
+  session.mcpElicitationOffered = true
+  return attach ? { local: { onMcpElicitation: mcpElicitation(client, signal) } } : {}
+}
+
+// A model call's input is the whole prompt, so the latest one is the live context; the turn's usage event sums every call.
+function contextUsageReporter(size, update) {
+  return async ({ update: delta }) => {
+    if (delta.type === 'model-call-completed' && delta.usage.inputTokens > 0) {
+      await update({ sessionUpdate: 'usage_update', size, used: delta.usage.inputTokens }).catch(
+        () => undefined
+      )
+    }
+  }
+}
+
+export function createCursorAgent(access, account, { requiresKey = false } = {}) {
   const sessions = new Map()
   let closing = false
   const configuredModel = process.env.ORCA_CURSOR_SDK_MODEL
+  const settingsOverride = process.env.ORCA_CURSOR_SDK_SETTING_SOURCES
+  // Ambient user and plugin context can add latency on every turn. Keep the legacy launch defaults.
   const settingSources = (
-    process.env.ORCA_CURSOR_SDK_SETTING_SOURCES ?? 'project,user,team,mdm,plugins'
+    settingsOverride ?? (requiresKey ? 'project,team,mdm' : 'project,user,team,mdm,plugins')
   )
     .split(',')
     .map((source) => source.trim())
     .filter(Boolean)
+  // Orca's MCP list is scoped per workspace and bot; ~/.cursor/mcp.json is neither, so it is opt-in.
+  const mcpSettingSources =
+    settingsOverride === undefined
+      ? process.env.ORCA_CURSOR_SDK_USER_MCP === '1'
+        ? ['project', 'user']
+        : ['project']
+      : settingSources
   let catalog
-  const getCatalog = () =>
-    (catalog ??= Cursor.models.list(access).catch((error) => {
+  const getCatalog = async () => {
+    if (requiresKey && !access.apiKey) {
+      throw RequestError.authRequired(
+        undefined,
+        'Set a Cursor SDK API key in Settings → Accounts on this host.'
+      )
+    }
+    return (catalog ??= Cursor.models.list(access).catch((error) => {
       catalog = undefined
       throw providerError(error)
     }))
+  }
   const app = agent()
 
   function getSession(id) {
@@ -90,7 +135,7 @@ export function createCursorAgent(access, account) {
     const tools = process.env.ORCA_CURSOR_SDK_TOOLS
     return {
       ...access,
-      mcpServers: await mcpForRun(session.cwd, settingSources, session.mcpServers),
+      mcpServers: await mcpForRun(session.cwd, mcpSettingSources, session.mcpServers),
       ...(tools !== undefined
         ? {
             tools: tools
@@ -364,12 +409,14 @@ export function createCursorAgent(access, account) {
       if (cancelled.aborted) {
         return { stopReason: 'cancelled' }
       }
+      const window = contextWindow(await getCatalog(), session.selection)
       operation.run = compact
         ? await handle.summarize()
         : await handle.send(message, {
             model: session.model,
             mode: session.selection.mode,
-            local: { onMcpElicitation: mcpElicitation(client, cancelled) }
+            ...(window ? { onDelta: contextUsageReporter(window, update) } : {}),
+            ...mcpElicitationOptions(session, client, cancelled)
           })
       void session.releaseWarmup()
       cancel = () => {

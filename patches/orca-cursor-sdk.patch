@@ -1,0 +1,1681 @@
+diff --git a/config/scripts/ci/unit-selection/check-test-file-runners.mjs b/config/scripts/ci/unit-selection/check-test-file-runners.mjs
+index 3961b3169adc368b917fa56b4bca1c78bba5bce6..9c46650872e4db2a5fd83ee353307a6b326e49d4 100644
+--- a/config/scripts/ci/unit-selection/check-test-file-runners.mjs
++++ b/config/scripts/ci/unit-selection/check-test-file-runners.mjs
+@@ -16,6 +16,12 @@ const TEST_FILE_NAME = /\.(?:test|spec|e2e|bench)\.[cm]?[jt]sx?$/
+ 
+ // Mirror literals must appear in runner sources; list manual rows each run so their lack of CI remains visible.
+ const NON_UNIT_TEST_RUNNERS = [
++  {
++    name: 'Cursor SDK adapter',
++    include: ['integrations/cursor-sdk/test/**/*.mjs'],
++    sources: ['.github/workflows/cursor-sdk-macos.yml', 'integrations/cursor-sdk/package.json'],
++    mirrors: ['working-directory: integrations/cursor-sdk', '"test": "node --test"']
++  },
+   {
+     name: 'Playwright e2e',
+     include: ['tests/e2e/**/*.spec.ts'],
+diff --git a/mobile/src/components/icons/mobile-agent-icon-assets.ts b/mobile/src/components/icons/mobile-agent-icon-assets.ts
+index aa21bbc52395838a0b7d1bf39f2b5e7d0a98697c..f37baaad12fea04574b2369b1c869b4712631bd4 100644
+--- a/mobile/src/components/icons/mobile-agent-icon-assets.ts
++++ b/mobile/src/components/icons/mobile-agent-icon-assets.ts
+@@ -32,6 +32,7 @@ export const MOBILE_AGENT_ICON_ASSETS: Partial<Record<TuiAgent, ImageSourcePropT
+   'command-code': require('../../../../src/shared/agent-icons/command-code.png'),
+   continue: require('../../../../src/shared/agent-icons/continue.png'),
+   cursor: require('../../../../src/shared/agent-icons/cursor.png'),
++  'cursor-sdk': require('../../../../src/shared/agent-icons/cursor.png'),
+   droid: require('../../../../src/shared/agent-icons/droid.png'),
+   kimi: require('../../../../src/shared/agent-icons/kimi.png'),
+   'mistral-vibe': require('../../../../src/shared/agent-icons/mistral-vibe.png'),
+diff --git a/src/main/acp/launch/acp-launch-command.ts b/src/main/acp/launch/acp-launch-command.ts
+index 7fb171d964ba045923514cd3726ac1b21bc16dfb..00c973ddd852bd7b46e3f9f534a0d0d5a3cb76f1 100644
+--- a/src/main/acp/launch/acp-launch-command.ts
++++ b/src/main/acp/launch/acp-launch-command.ts
+@@ -101,6 +101,10 @@ export async function resolveAcpLaunchCommandAsync(
+       }
+     )
+   const { managedRuntime } = spec
++  const bundled = await spec.bundledCommand?.()
++  if (bundled) {
++    return bundled
++  }
+   if (!managedRuntime || hasExplicitTuiLaunchCommand(settings, spec.agent)) {
+     return resolve(pathEnv)
+   }
+diff --git a/src/main/acp/launch/acp-launch-contract.ts b/src/main/acp/launch/acp-launch-contract.ts
+index 401aeb86fadede319db57e78835007593eb7be34..925171cd7ec7871b59c31a3b8be940d007c418c5 100644
+--- a/src/main/acp/launch/acp-launch-contract.ts
++++ b/src/main/acp/launch/acp-launch-contract.ts
+@@ -15,6 +15,7 @@ import type {
+ 
+ import type { StructuredAgentSessionGoneRun } from '../../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
+ import type { AcpSignInWatch } from '../process/acp-agent-connection'
++import type { AcpLaunchSettings } from './acp-launch-invocation'
+ import type { AcpLaunchGate } from './acp-launch-gate'
+ import type { PublishSharedToolProcessSessionEnv } from '../../runtime/agent-session/environment/shared-tool-process-session-env'
+ import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+@@ -138,6 +139,12 @@ export type AcpKeptLaunch = 'running' | 'only'
+ export type AcpLaunchSpec = {
+   agent: TuiAgent
+   command: string
++  bundledCommand?(): Promise<{ command: string; prefixArgs: string[] } | null>
++  launchEnvironment?(input: {
++    env: Readonly<Record<string, string>>
++    stateDirectory: string
++    settings: AcpLaunchSettings | undefined
++  }): Promise<Record<string, string>>
+   /** The terminal agent's Command setting may name a different program than this chat server. */
+   ignoreAgentCommandSetting?: true
+   /** `model` is the chat's saved model, passed only to specs that launch with it. */
+diff --git a/src/main/acp/launch/acp-launch-registry.ts b/src/main/acp/launch/acp-launch-registry.ts
+index 2b86ee54a4603321595d9e8808d65f3587cd89d9..d7e5e0e5ac064af545e26118047524183e97867b 100644
+--- a/src/main/acp/launch/acp-launch-registry.ts
++++ b/src/main/acp/launch/acp-launch-registry.ts
+@@ -34,6 +34,7 @@ import { OMP_TRANSCRIPT_IMPORT } from '../../omp/omp-transcript-import'
+ import { ANTIGRAVITY_LAUNCH_SPEC } from '../../antigravity/antigravity-acp-launch-spec'
+ import { COPILOT_LAUNCH_SPEC } from '../../copilot/copilot-acp-launch-spec'
+ import { KIMI_LAUNCH_SPEC } from '../../kimi/kimi-acp-launch-spec'
++import { CURSOR_SDK_LAUNCH_SPEC } from '../../cursor-sdk/cursor-sdk-acp-launch-spec'
+ import { CURSOR_LAUNCH_SPEC } from '../../cursor/cursor-acp-launch-spec'
+ import { HERMES_LAUNCH_SPEC } from '../../hermes/hermes-acp-launch-spec'
+ import { KIRO_LAUNCH_SPEC } from '../../kiro/kiro-acp-launch-spec'
+@@ -185,6 +186,7 @@ export const ACP_LAUNCH_SPECS: readonly AcpLaunchSpec[] = [
+   COPILOT_LAUNCH_SPEC,
+   KIMI_LAUNCH_SPEC,
+   CURSOR_LAUNCH_SPEC,
++  CURSOR_SDK_LAUNCH_SPEC,
+   HERMES_LAUNCH_SPEC,
+   KIRO_LAUNCH_SPEC,
+   GOOSE_LAUNCH_SPEC,
+diff --git a/src/main/acp/launch/acp-structured-launch-resolution.ts b/src/main/acp/launch/acp-structured-launch-resolution.ts
+index 4f14bfc977b40b2fa722ae0957bdeb00d16ba1bd..49705eb6b43822e6559a70a5661bca34ce182ddf 100644
+--- a/src/main/acp/launch/acp-structured-launch-resolution.ts
++++ b/src/main/acp/launch/acp-structured-launch-resolution.ts
+@@ -44,6 +44,7 @@ import {
+   type AcpInstructionsLaunchFields
+ } from './acp-visuals-instructions'
+ import { withAcpToolFreeFolder } from '../session/acp-tool-free-run'
++import { legacyCursorSdkLaunchSpec } from '../../cursor-sdk/cursor-sdk-acp-launch-spec'
+ import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
+ 
+ /** The environment a launch's process gets; see `AcpLaunchSpec.sharedToolProcess`. */
+@@ -156,13 +157,17 @@ async function readAcpLaunchInvocation(
+     : baseSpec
+   const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
+   const authEnv = auth ? await antigravityChatAuthEnvironment(auth, env) : undefined
+-  if (auth) {
+-    assertStructuredAgentResolutionCurrent(deps.operation)
+-  }
++  const providerEnv = await spec.launchEnvironment?.({
++    env,
++    stateDirectory: deps.dataDirectory,
++    settings: commandSettings
++  })
++  assertStructuredAgentResolutionCurrent(deps.operation)
+   const resolved = overlayLaunchEnvironment(
+     { env, envToDelete: scrubbed },
+     process.platform,
+     authEnv,
++    providerEnv,
+     spec.env
+   )
+   const kept =
+@@ -172,7 +177,8 @@ async function readAcpLaunchInvocation(
+   let invocation: StructuredAgentCommand & { version?: string; kept?: contract.AcpKeptLaunch }
+   try {
+     invocation = {
+-      ...resolveAcpLaunchCommand(spec, resolved.env, { ...deps, commandSettings }),
++      ...((await spec.bundledCommand?.()) ??
++        resolveAcpLaunchCommand(spec, resolved.env, { ...deps, commandSettings })),
+       ...(kept ? { kept: 'running' } : {})
+     }
+   } catch (error) {
+@@ -192,7 +198,8 @@ export function acpStructuredLaunchPart(
+     const { record } = basis
+     const movedHome = await homeBeforeFirstTurn(agentSpec, record, basis, deps.dataDirectory)
+     const accountHome = movedHome ?? record.accountHome
+-    const invocation = await resolveAcpLaunchInvocation(agentSpec, accountHome, {
++    const launchSpec = legacyCursorSdkLaunchSpec(agentSpec, record.providerHandleChain)
++    const invocation = await resolveAcpLaunchInvocation(launchSpec, accountHome, {
+       chat: identity.sessionId,
+       resolveEnvironment: basis.baseEnvironment,
+       resolveLaunchEnv: () => basis.launchEnv(),
+diff --git a/src/main/acp/session/acp-structured-agent-definitions.ts b/src/main/acp/session/acp-structured-agent-definitions.ts
+index a681443ee8d5bbdbd9ca3ddd1f217c52923a5a3e..dc7b1bce890d2df12c257363f9cfb275bcb6f11e 100644
+--- a/src/main/acp/session/acp-structured-agent-definitions.ts
++++ b/src/main/acp/session/acp-structured-agent-definitions.ts
+@@ -43,7 +43,7 @@ export function acpStructuredAgentDefinition(spec: AcpLaunchSpec): StructuredAge
+       // Narrowed by each agent's advertised startup capabilities.
+       imagePrompts: true,
+       steering: spec.dialect.sessionSteering || spec.dialect.promptSteers ? 'inject' : 'queue',
+-      approvalEnforcement: 'orca'
++      approvalEnforcement: spec.agent === 'cursor-sdk' ? 'provider' : 'orca'
+     },
+     ...(managedRuntime && { managedRuntime: () => managedRuntime.pin() !== null }),
+     ...(isManagedAgentCli(agent) && { managedRuntime: () => managedAgentCli(agent).available() }),
+diff --git a/src/main/bots/bot-session-instructions-each-start.test.ts b/src/main/bots/bot-session-instructions-each-start.test.ts
+index d4ba276e05a86b4bb8ea1985b5b6f863b9256399..b3432fcfe83a73003a4fe8e9cc0ea6b75fbf37da 100644
+--- a/src/main/bots/bot-session-instructions-each-start.test.ts
++++ b/src/main/bots/bot-session-instructions-each-start.test.ts
+@@ -31,6 +31,7 @@ describe('standing instructions on every start', () => {
+       kimi: false,
+       // cursor-agent reads its rules once per process and keeps none with the session (#48693).
+       cursor: true,
++      'cursor-sdk': true,
+       hermes: false,
+       kiro: false,
+       goose: true,
+diff --git a/src/main/cursor-sdk/cursor-sdk-acp-launch-spec.ts b/src/main/cursor-sdk/cursor-sdk-acp-launch-spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..711a31557652637137e49587e5e6876fc606b515
+--- /dev/null
++++ b/src/main/cursor-sdk/cursor-sdk-acp-launch-spec.ts
+@@ -0,0 +1,115 @@
++import { access, constants } from 'node:fs/promises'
++import { join } from 'node:path'
++import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
++import {
++  agentSessionProviderHandleChainHead,
++  type AgentSessionProviderHandleChain
++} from '../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
++import { AcpLaunchGate } from '../acp/launch/acp-launch-gate'
++import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
++import { CURSOR_LAUNCH_SPEC } from '../cursor/cursor-acp-launch-spec'
++import { readCursorSdkApiKey } from './cursor-sdk-api-key-store'
++import { cursorSdkOptionsEnvironment, readCursorSdkOptions } from './cursor-sdk-options-store'
++import { readLegacyCursorSdkEnvironment } from './cursor-sdk-legacy-command'
++
++export async function bundledCursorSdkCommand() {
++  const app = getAppEnvironment()
++  if (app.isPackaged()) {
++    if (process.platform !== 'darwin') {
++      return null
++    }
++    const command = join(process.resourcesPath, 'cursor-sdk', 'cursor-sdk')
++    try {
++      await access(command, constants.X_OK)
++      return { command, prefixArgs: [] }
++    } catch {
++      return null
++    }
++  }
++  const folder = join(app.getAppPath(), 'integrations', 'cursor-sdk')
++  const entry = join(folder, 'cursor-sdk.mjs')
++  try {
++    await Promise.all([access(entry), access(join(folder, 'node_modules', '@cursor', 'sdk'))])
++    return { command: process.execPath, prefixArgs: [entry] }
++  } catch {
++    return null
++  }
++}
++
++const sdkDialect: AcpLaunchSpec['dialect'] = {
++  ...CURSOR_LAUNCH_SPEC.dialect,
++  chatEffortIds: undefined,
++  chatModelIds: undefined,
++  unlistedChatModel: undefined,
++  interactionModes: { default: 'agent', plan: 'plan' },
++  // Preserve the checkpoint when its API key or state directory needs restoring.
++  reopenRefusedKeepSession: () => true
++}
++
++const sdkEnvironment: NonNullable<AcpLaunchSpec['launchEnvironment']> = async ({
++  env,
++  stateDirectory
++}) => {
++  const apiKey = await readCursorSdkApiKey(stateDirectory)
++  return {
++    ...(apiKey || env.CURSOR_API_KEY ? { CURSOR_API_KEY: apiKey || env.CURSOR_API_KEY } : {}),
++    ...cursorSdkOptionsEnvironment(await readCursorSdkOptions(stateDirectory)),
++    ELECTRON_RUN_AS_NODE: '1',
++    ORCA_CURSOR_SDK_REQUIRE_API_KEY: '1'
++  }
++}
++
++export const cursorSdkLaunchGate = new AcpLaunchGate('Cursor SDK')
++
++export const CURSOR_SDK_LAUNCH_SPEC: AcpLaunchSpec = {
++  ...CURSOR_LAUNCH_SPEC,
++  agent: 'cursor-sdk',
++  command: 'orca-cursor-sdk',
++  bundledCommand: bundledCursorSdkCommand,
++  ignoreAgentCommandSetting: true,
++  launchGate: cursorSdkLaunchGate,
++  launchEnvironment: sdkEnvironment,
++  args: () => ['acp'],
++  dialect: sdkDialect,
++  loginCommand: [],
++  installDirectories: () => [],
++  minimumVersions: undefined,
++  compaction: true,
++  sessionHistory: {
++    ...CURSOR_LAUNCH_SPEC.sessionHistory,
++    rowAgents: []
++  }
++}
++
++/** Old journal items and their provider handles keep their original identity. */
++export function legacyCursorSdkLaunchSpec(
++  spec: AcpLaunchSpec,
++  chain: AgentSessionProviderHandleChain
++): AcpLaunchSpec {
++  const handle = agentSessionProviderHandleChainHead(chain)?.handle
++  if (
++    spec.agent !== 'cursor' ||
++    handle?.transport !== 'acp' ||
++    handle.agent !== 'cursor' ||
++    !/^orca-sdk-agent-[a-z0-9-]+$/.test(handle.nativeId)
++  ) {
++    return spec
++  }
++  return {
++    ...CURSOR_SDK_LAUNCH_SPEC,
++    agent: 'cursor',
++    launchEnvironment: async (input) => {
++      const saved = await readLegacyCursorSdkEnvironment(
++        input.settings?.agentCmdOverrides?.['cursor-sdk']
++      )
++      const environment = { ...saved, ...input.env }
++      const apiKey = environment.CURSOR_API_KEY || (await readCursorSdkApiKey(input.stateDirectory))
++      return {
++        ...environment,
++        ...(apiKey ? { CURSOR_API_KEY: apiKey } : {}),
++        ELECTRON_RUN_AS_NODE: '1',
++        ORCA_CURSOR_SDK_REQUIRE_API_KEY: '0'
++      }
++    }
++  }
++}
+diff --git a/src/main/cursor-sdk/cursor-sdk-api-key-store.ts b/src/main/cursor-sdk/cursor-sdk-api-key-store.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78597d8022cd74c94f704e2b42c4be6d2aab12f4
+--- /dev/null
++++ b/src/main/cursor-sdk/cursor-sdk-api-key-store.ts
+@@ -0,0 +1,46 @@
++import { mkdir, readFile, rm } from 'node:fs/promises'
++import { dirname, join } from 'node:path'
++import { getSecretStore } from '../../shared/secure-storage/secret-store'
++import { durableWriteTempPath, writeFileDurable } from '../filesystem/durable-file-write'
++
++function keyPath(stateDirectory: string): string {
++  return join(stateDirectory, 'cursor-sdk', 'api-key.enc')
++}
++
++export async function readCursorSdkApiKey(stateDirectory: string): Promise<string | null> {
++  const sealed = await readFile(keyPath(stateDirectory), 'utf8').catch((error) => {
++    if (error.code === 'ENOENT') {
++      return null
++    }
++    throw error
++  })
++  if (sealed === null) {
++    return null
++  }
++  try {
++    return getSecretStore().decryptString(Buffer.from(sealed, 'base64')).trim() || null
++  } catch {
++    throw new Error('Could not read the saved Cursor SDK API key. Replace or clear it in Accounts.')
++  }
++}
++
++export async function saveCursorSdkApiKey(stateDirectory: string, apiKey: string): Promise<void> {
++  const store = getSecretStore()
++  if (!store.isEncryptionAvailable() || store.describeProtectionGap() !== null) {
++    throw new Error(
++      'This host cannot encrypt saved API keys. Set CURSOR_API_KEY for Cursor SDK on this host.'
++    )
++  }
++  const path = keyPath(stateDirectory)
++  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
++  await writeFileDurable(
++    durableWriteTempPath(path),
++    path,
++    store.encryptString(apiKey).toString('base64'),
++    0o600
++  )
++}
++
++export function clearCursorSdkApiKey(stateDirectory: string): Promise<void> {
++  return rm(keyPath(stateDirectory), { force: true })
++}
+diff --git a/src/main/cursor-sdk/cursor-sdk-legacy-command.ts b/src/main/cursor-sdk/cursor-sdk-legacy-command.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d306146e7494866b8898c57ba829fca8031d8e30
+--- /dev/null
++++ b/src/main/cursor-sdk/cursor-sdk-legacy-command.ts
+@@ -0,0 +1,52 @@
++import { isAbsolute } from 'node:path'
++import { readFile } from 'node:fs/promises'
++import { parseEnv } from 'node:util'
++import { structuredAgentCommandPlan } from '../../shared/agent-launch/startup/tui-agent-launch-command-override'
++
++const ENTRY = /[/\\](?:Resources[/\\]cursor-sdk|integrations[/\\]cursor-sdk)[/\\]cursor-sdk\.mjs$/
++const LAUNCHER = /[/\\]Resources[/\\]cursor-sdk[/\\]cursor-sdk$/
++
++function legacyCommand(command: string): { envFile?: string } | null {
++  const plan = structuredAgentCommandPlan(command, process.platform)
++  if (!plan) {
++    return null
++  }
++  if (LAUNCHER.test(plan.program) && plan.prefixArgs.length === 0) {
++    return {}
++  }
++  const [entry] = plan.prefixArgs.slice(-1)
++  if (!entry || !ENTRY.test(entry) || plan.prefixArgs.length > 2) {
++    return null
++  }
++  if (plan.prefixArgs.length === 1) {
++    return {}
++  }
++  const envFile = /^--env-file=(.+)$/.exec(plan.prefixArgs[0])?.[1]
++  return envFile && isAbsolute(envFile) ? { envFile } : null
++}
++
++export function isLegacyCursorSdkCommand(command: string): boolean {
++  return legacyCommand(command) !== null
++}
++
++export async function readLegacyCursorSdkEnvironment(
++  command: string | undefined
++): Promise<Record<string, string>> {
++  const file = command && legacyCommand(command)?.envFile
++  if (!file) {
++    return {}
++  }
++  const contents = await readFile(file, 'utf8').catch(() => '')
++  const env: Record<string, string> = {}
++  for (const [key, value] of Object.entries(parseEnv(contents))) {
++    if (
++      typeof value === 'string' &&
++      (key === 'CURSOR_CONFIG_DIR' ||
++        key === 'CURSOR_API_KEY' ||
++        key.startsWith('ORCA_CURSOR_SDK_'))
++    ) {
++      env[key] = value
++    }
++  }
++  return env
++}
+diff --git a/src/main/cursor-sdk/cursor-sdk-migration.test.ts b/src/main/cursor-sdk/cursor-sdk-migration.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..51cc9aad08120bc8735b7447c402b88eea8fca3b
+--- /dev/null
++++ b/src/main/cursor-sdk/cursor-sdk-migration.test.ts
+@@ -0,0 +1,36 @@
++import { mkdtemp, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { describe, expect, it } from 'vitest'
++import { stripRetiredGlobalSettings } from '../persistence/applying-settings/terminal-settings-migrations'
++import { readLegacyCursorSdkEnvironment } from './cursor-sdk-legacy-command'
++
++describe('Cursor SDK command migration', () => {
++  it('preserves the old SDK checkpoint inputs without moving a custom Cursor CLI command', async () => {
++    const folder = await mkdtemp(join(tmpdir(), 'orca-cursor-sdk-migration-'))
++    try {
++      const file = join(folder, 'sdk settings.env')
++      const program =
++        '/Applications/Orca.app/Contents/Helpers/Orca Agents.app/Contents/MacOS/Orca Agents'
++      const entry = '/Applications/Orca.app/Contents/Resources/cursor-sdk/cursor-sdk.mjs'
++      const command = `"${program}" --env-file="${file}" "${entry}"`
++      await writeFile(
++        file,
++        'CURSOR_API_KEY=original-key\nORCA_CURSOR_SDK_STATE_DIR=/state\nNODE_OPTIONS=ignored'
++      )
++      const migrated = stripRetiredGlobalSettings({ agentCmdOverrides: { cursor: command } })
++      expect(migrated.agentCmdOverrides).toEqual({ 'cursor-sdk': command })
++      expect(stripRetiredGlobalSettings(migrated)).toEqual(migrated)
++      expect(
++        await readLegacyCursorSdkEnvironment(migrated.agentCmdOverrides?.['cursor-sdk'])
++      ).toEqual({
++        CURSOR_API_KEY: 'original-key',
++        ORCA_CURSOR_SDK_STATE_DIR: '/state'
++      })
++      const cli = { agentCmdOverrides: { cursor: 'cursor-agent --model auto' } }
++      expect(stripRetiredGlobalSettings(cli)).toEqual(cli)
++    } finally {
++      await rm(folder, { recursive: true, force: true })
++    }
++  })
++})
+diff --git a/src/main/cursor-sdk/cursor-sdk-options-store.ts b/src/main/cursor-sdk/cursor-sdk-options-store.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9c121aa89b58f8b8b9749f2b7fe50c2715474ec
+--- /dev/null
++++ b/src/main/cursor-sdk/cursor-sdk-options-store.ts
+@@ -0,0 +1,69 @@
++import { mkdir, readFile } from 'node:fs/promises'
++import { dirname, join } from 'node:path'
++import {
++  CURSOR_SDK_MCP_ELICITATION_MODES,
++  type CursorSdkMcpElicitationMode,
++  type CursorSdkOptionsStatus
++} from '../../shared/rpc-contract/accounts/cursor-sdk-accounts-params'
++import { durableWriteTempPath, writeFileDurable } from '../filesystem/durable-file-write'
++
++/** Choices made in Settings; an absent field leaves the host's own environment variable in charge. */
++export type SavedCursorSdkOptions = {
++  userMcp?: boolean
++  mcpElicitation?: CursorSdkMcpElicitationMode
++}
++
++function optionsPath(stateDirectory: string): string {
++  return join(stateDirectory, 'cursor-sdk', 'options.json')
++}
++
++function savedOptionsFrom(value: unknown): SavedCursorSdkOptions {
++  const record =
++    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
++  const mode = CURSOR_SDK_MCP_ELICITATION_MODES.find((entry) => entry === record.mcpElicitation)
++  return {
++    ...(typeof record.userMcp === 'boolean' ? { userMcp: record.userMcp } : {}),
++    ...(mode ? { mcpElicitation: mode } : {})
++  }
++}
++
++/** An unreadable file reads as unset, so a damaged one never stops a chat from starting. */
++export async function readCursorSdkOptions(stateDirectory: string): Promise<SavedCursorSdkOptions> {
++  try {
++    return savedOptionsFrom(JSON.parse(await readFile(optionsPath(stateDirectory), 'utf8')))
++  } catch {
++    return {}
++  }
++}
++
++export async function saveCursorSdkOptions(
++  stateDirectory: string,
++  changes: SavedCursorSdkOptions
++): Promise<void> {
++  const path = optionsPath(stateDirectory)
++  const next = { ...(await readCursorSdkOptions(stateDirectory)), ...changes }
++  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
++  await writeFileDurable(durableWriteTempPath(path), path, JSON.stringify(next), 0o600)
++}
++
++/** The adapter's variables for the saved choices only. */
++export function cursorSdkOptionsEnvironment(saved: SavedCursorSdkOptions): Record<string, string> {
++  return {
++    ...(saved.userMcp === undefined ? {} : { ORCA_CURSOR_SDK_USER_MCP: saved.userMcp ? '1' : '0' }),
++    ...(saved.mcpElicitation ? { ORCA_CURSOR_SDK_MCP_ELICITATION: saved.mcpElicitation } : {})
++  }
++}
++
++/** What a new chat launches with: the saved choice, else the host's variable, else the adapter's default. */
++export function effectiveCursorSdkOptions(
++  saved: SavedCursorSdkOptions,
++  env: Readonly<Record<string, string | undefined>>
++): CursorSdkOptionsStatus {
++  const fromEnvironment = CURSOR_SDK_MCP_ELICITATION_MODES.find(
++    (mode) => mode === env.ORCA_CURSOR_SDK_MCP_ELICITATION
++  )
++  return {
++    userMcp: saved.userMcp ?? env.ORCA_CURSOR_SDK_USER_MCP === '1',
++    mcpElicitation: saved.mcpElicitation ?? fromEnvironment ?? 'first'
++  }
++}
+diff --git a/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts b/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
+index d344a17342f942e419716e968612a4373351107a..667b5885c831e3416e22a4f25d356361514ce463 100644
+--- a/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
++++ b/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
+@@ -15,7 +15,7 @@ import { agentModelCatalogScriptEntry } from './agent-model-catalog-script-entry
+ // Config files are small; anything larger keeps the cheaper file-identity stamp.
+ export const MAX_HASHED_CONFIG_BYTES = 1024 * 1024
+ const CATALOG_ENV =
+-  /^(OPENAI|CODEX|ANTHROPIC|CLAUDE|OPENCODE|PI|GROK|XAI|GEMINI|GOOGLE|AWS|AZURE|ANTIGRAVITY|AGY)_|_(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|BASE_URL|ENDPOINT)$/i
++  /^(OPENAI|CODEX|ANTHROPIC|CLAUDE|OPENCODE|PI|GROK|XAI|GEMINI|GOOGLE|AWS|AZURE|ANTIGRAVITY|AGY|CURSOR|ORCA_CURSOR_SDK)_|_(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|BASE_URL|ENDPOINT)$/i
+ 
+ async function fileStamp(path: string, byContent = false): Promise<unknown> {
+   try {
+diff --git a/src/main/persistence/applying-settings/terminal-settings-migrations.ts b/src/main/persistence/applying-settings/terminal-settings-migrations.ts
+index 18d8bf51c99c87b83382c29b6eb518a9e4ae7f27..d579d651e4f03b8ec9586503194f485b8e961e7c 100644
+--- a/src/main/persistence/applying-settings/terminal-settings-migrations.ts
++++ b/src/main/persistence/applying-settings/terminal-settings-migrations.ts
+@@ -1,3 +1,4 @@
++import { isLegacyCursorSdkCommand } from '../../cursor-sdk/cursor-sdk-legacy-command'
+ import { homedir } from 'node:os'
+ import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+ import type { OrcaWorkspaceLayout } from '../../../shared/worktree/paths/orca-workspace-layout'
+@@ -149,6 +150,15 @@ function withoutRetiredAgyCommand(
+   return rest
+ }
+ 
++function migrateCursorSdkCommand(overrides: GlobalSettings['agentCmdOverrides'] | undefined) {
++  const cursor = overrides?.cursor
++  if (!cursor || !isLegacyCursorSdkCommand(cursor)) {
++    return overrides
++  }
++  const { cursor: _legacySdkCommand, ...rest } = overrides
++  return { ...rest, 'cursor-sdk': rest['cursor-sdk'] ?? _legacySdkCommand }
++}
++
+ export function stripRetiredGlobalSettings(
+   settings: Partial<GlobalSettings> | undefined
+ ): Partial<GlobalSettings> {
+@@ -217,7 +227,9 @@ export function stripRetiredGlobalSettings(
+       delete rest.automaticAccountSwitching
+     }
+   }
+-  const agentCmdOverrides = withoutRetiredAgyCommand(rest.agentCmdOverrides)
++  const agentCmdOverrides = migrateCursorSdkCommand(
++    withoutRetiredAgyCommand(rest.agentCmdOverrides)
++  )
+   return agentCmdOverrides === rest.agentCmdOverrides ? rest : { ...rest, agentCmdOverrides }
+ }
+ 
+diff --git a/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts b/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
+index 736a60c5986d5607916e5e669183269dc688606a..22ba134e56ebffdbf9675dd79c370611236821f9 100644
+--- a/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
++++ b/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
+@@ -73,13 +73,14 @@ export function structuredChatNamingDeps(
+       })
+       const useChatAgent = !recipe.agentId && !recipe.agentArgs?.trim()
+       const log = { scope: 'conversation-name', sessionId: record.sessionId }
+-      // These save every CLI run, so a naming run would sit in the user's own history.
++      // These save every CLI run, so a naming run would sit in the user's own history; cursor-sdk has no CLI to run.
+       if (
+         useChatAgent &&
+         [
+           'copilot',
+           'kimi',
+           'cursor',
++          'cursor-sdk',
+           'hermes',
+           'kiro',
+           'goose',
+diff --git a/src/main/runtime/rpc/callers/teammate-method-classes.json b/src/main/runtime/rpc/callers/teammate-method-classes.json
+index dfd9bbf2d4a41aaaca629b203ce2ab0dafff728d..15727c99c65ce2359e2c9922fb064f9a5a1f7e6e 100644
+--- a/src/main/runtime/rpc/callers/teammate-method-classes.json
++++ b/src/main/runtime/rpc/callers/teammate-method-classes.json
+@@ -655,6 +655,8 @@
+     "accounts.beginClaudeSignIn",
+     "accounts.cancelClaudeSignIn",
+     "accounts.consumeCodexResetCredit",
++    "accounts.cursorSdkApiKey",
++    "accounts.cursorSdkOptions",
+     "accounts.deepseekClearApiKey",
+     "accounts.deepseekCredentialsStatus",
+     "accounts.deepseekSaveApiKey",
+diff --git a/src/main/runtime/rpc/methods/accounts/cursor-sdk-accounts.ts b/src/main/runtime/rpc/methods/accounts/cursor-sdk-accounts.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf38763fc5e74632d805a8a0fb739c1cad8be6bc
+--- /dev/null
++++ b/src/main/runtime/rpc/methods/accounts/cursor-sdk-accounts.ts
+@@ -0,0 +1,124 @@
++import { homedir } from 'node:os'
++import { defineMethod, notShared } from '../../core'
++import type { OrcaRuntimeService } from '../../../orca-runtime'
++import {
++  CursorSdkApiKeyParams,
++  CursorSdkOptionsParams,
++  type CursorSdkApiKeyStatus,
++  type CursorSdkOptionsStatus
++} from '../../../../../shared/rpc-contract/accounts/cursor-sdk-accounts-params'
++import { resolveHostStructuredAgentLaunchEnvironment } from '../../../agent-session/launch/structured-agent-launch-support'
++import { stopStructuredAgentChats } from '../../../agent-session/lifecycle/structured-agent-chat-stop'
++import {
++  bundledCursorSdkCommand,
++  cursorSdkLaunchGate
++} from '../../../../cursor-sdk/cursor-sdk-acp-launch-spec'
++import {
++  readCursorSdkApiKey,
++  saveCursorSdkApiKey,
++  clearCursorSdkApiKey
++} from '../../../../cursor-sdk/cursor-sdk-api-key-store'
++import {
++  effectiveCursorSdkOptions,
++  readCursorSdkOptions,
++  saveCursorSdkOptions
++} from '../../../../cursor-sdk/cursor-sdk-options-store'
++import { runAgentModelCatalogListing } from '../../../../native-chat/agent-model-catalog/agent-model-catalog-probe-runner'
++import { agentModelCatalogStore } from '../../../../native-chat/agent-model-catalog/agent-model-catalog-store'
++import { getProfileUserDataPath } from '../../../../orca-profiles/profile-storage-paths'
++
++const launchEnvironment = (runtime: OrcaRuntimeService) =>
++  resolveHostStructuredAgentLaunchEnvironment('cursor-sdk', runtime.requireStore().getSettings())
++
++async function status(
++  runtime: OrcaRuntimeService,
++  stateDirectory: string
++): Promise<CursorSdkApiKeyStatus> {
++  const available = (await bundledCursorSdkCommand()) !== null
++  const saved = await readCursorSdkApiKey(stateDirectory).then(
++    (key) => (key ? ('saved' as const) : null),
++    () => 'unreadable' as const
++  )
++  const source =
++    saved ?? ((await launchEnvironment(runtime)).CURSOR_API_KEY?.trim() ? 'environment' : 'missing')
++  return { available, source }
++}
++
++async function optionsStatus(
++  runtime: OrcaRuntimeService,
++  stateDirectory: string
++): Promise<CursorSdkOptionsStatus> {
++  return effectiveCursorSdkOptions(
++    await readCursorSdkOptions(stateDirectory),
++    await launchEnvironment(runtime)
++  )
++}
++
++async function verifyKey(apiKey: string, runtime: OrcaRuntimeService): Promise<void> {
++  const bundled = await bundledCursorSdkCommand()
++  if (!bundled) {
++    throw new Error('Install an Orca build with Cursor SDK on this host.')
++  }
++  const env = await launchEnvironment(runtime)
++  const result = await runAgentModelCatalogListing(
++    {
++      command: bundled.command,
++      args: [...bundled.prefixArgs, 'verify-api-key'],
++      cwd: env.HOME ?? env.USERPROFILE ?? homedir(),
++      env: { ...env, CURSOR_API_KEY: apiKey, ELECTRON_RUN_AS_NODE: '1' }
++    },
++    { site: 'cursor-sdk-verify-api-key' }
++  ).catch(() => 'unavailable')
++  if (result.trim() === 'verified') {
++    return
++  }
++  if (result.trim() === 'invalid-key') {
++    throw new Error('Cursor rejected this API key.')
++  }
++  if (result.trim() === 'no-models') {
++    throw new Error('Cursor returned no models for this API key.')
++  }
++  throw new Error('Could not verify this API key with Cursor. Try again.')
++}
++
++export const CURSOR_SDK_ACCOUNT_METHODS = [
++  defineMethod({
++    name: 'accounts.cursorSdkApiKey',
++    ...notShared('accounts-admin'),
++    params: CursorSdkApiKeyParams,
++    handler: async (params, { runtime }) => {
++      const stateDirectory = getProfileUserDataPath()
++      if (params.action === 'save') {
++        await verifyKey(params.apiKey, runtime)
++      }
++      if (params.action !== 'status') {
++        await cursorSdkLaunchGate.run(
++          () => stopStructuredAgentChats('cursor-sdk', 'Cursor SDK'),
++          async () => {
++            await (params.action === 'save'
++              ? saveCursorSdkApiKey(stateDirectory, params.apiKey)
++              : clearCursorSdkApiKey(stateDirectory))
++            agentModelCatalogStore.expireAgent('cursor-sdk')
++          }
++        )
++      }
++      return status(runtime, stateDirectory)
++    }
++  }),
++  defineMethod({
++    name: 'accounts.cursorSdkOptions',
++    ...notShared('accounts-admin'),
++    params: CursorSdkOptionsParams,
++    handler: async (params, { runtime }) => {
++      const stateDirectory = getProfileUserDataPath()
++      if (params.action === 'save') {
++        const { userMcp, mcpElicitation } = params
++        await saveCursorSdkOptions(stateDirectory, {
++          ...(userMcp === undefined ? {} : { userMcp }),
++          ...(mcpElicitation === undefined ? {} : { mcpElicitation })
++        })
++      }
++      return optionsStatus(runtime, stateDirectory)
++    }
++  })
++] as const
+diff --git a/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts b/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
+index 7bac5790fd4718ab463009e8a7c672274d426bee..27a67b4fb9eeb67c457ce4f40c6674f86f0c5bb7 100644
+--- a/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
++++ b/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
+@@ -93,13 +93,23 @@ export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
+   group(
+     ['accounts.'],
+     async () => {
+-      const [{ ACCOUNT_METHODS }, { ANTIGRAVITY_ACCOUNT_METHODS }, { USAGE_CREDENTIAL_METHODS }] =
+-        await Promise.all([
+-          import('./accounts/accounts'),
+-          import('./accounts/antigravity-accounts'),
+-          import('./accounts/usage-credentials')
+-        ])
+-      return [...ACCOUNT_METHODS, ...ANTIGRAVITY_ACCOUNT_METHODS, ...USAGE_CREDENTIAL_METHODS]
++      const [
++        { ACCOUNT_METHODS },
++        { ANTIGRAVITY_ACCOUNT_METHODS },
++        { USAGE_CREDENTIAL_METHODS },
++        { CURSOR_SDK_ACCOUNT_METHODS }
++      ] = await Promise.all([
++        import('./accounts/accounts'),
++        import('./accounts/antigravity-accounts'),
++        import('./accounts/usage-credentials'),
++        import('./accounts/cursor-sdk-accounts')
++      ])
++      return [
++        ...ACCOUNT_METHODS,
++        ...ANTIGRAVITY_ACCOUNT_METHODS,
++        ...USAGE_CREDENTIAL_METHODS,
++        ...CURSOR_SDK_ACCOUNT_METHODS
++      ]
+     },
+     { streamingNames: ACCOUNT_STREAMING_METHOD_NAMES }
+   ),
+diff --git a/src/main/runtime/rpc/methods/rpc-method-registry.ts b/src/main/runtime/rpc/methods/rpc-method-registry.ts
+index c91237bfab8107593ed992670484a34678e848b4..913bdd5bc8f7d98835b88b35f51bf9da6bc2ad88 100644
+--- a/src/main/runtime/rpc/methods/rpc-method-registry.ts
++++ b/src/main/runtime/rpc/methods/rpc-method-registry.ts
+@@ -64,6 +64,7 @@ import { BROWSER_NETWORK_TUNNEL_METHODS } from './browser/browser-network-tunnel
+ import { STATS_METHODS } from './host-management/stats'
+ import { USAGE_ANALYTICS_METHODS } from './host-management/usage-analytics'
+ import { ACCOUNT_METHODS } from './accounts/accounts'
++import { CURSOR_SDK_ACCOUNT_METHODS } from './accounts/cursor-sdk-accounts'
+ import { ANTIGRAVITY_ACCOUNT_METHODS } from './accounts/antigravity-accounts'
+ import { ORCA_ACCOUNT_METHODS } from './orca-account'
+ import { USAGE_CREDENTIAL_METHODS } from './accounts/usage-credentials'
+@@ -180,6 +181,7 @@ const SERVICE_RPC_METHODS = [
+   ...USAGE_ANALYTICS_METHODS,
+   ...ACCOUNT_METHODS,
+   ...ANTIGRAVITY_ACCOUNT_METHODS,
++  ...CURSOR_SDK_ACCOUNT_METHODS,
+   ...ORCA_ACCOUNT_METHODS,
+   ...USAGE_CREDENTIAL_METHODS,
+   SESSION_TAB_OPEN_FILE_METHOD,
+diff --git a/src/renderer/src/components/agent/icons/agent-favicon-assets.ts b/src/renderer/src/components/agent/icons/agent-favicon-assets.ts
+index 99d202f026a35a0eab10ad4e6772d4b7bb9a1182..c822c80d69de2a834fab6012609a7b6911cfb136 100644
+--- a/src/renderer/src/components/agent/icons/agent-favicon-assets.ts
++++ b/src/renderer/src/components/agent/icons/agent-favicon-assets.ts
+@@ -56,6 +56,7 @@ export const AGENT_FAVICON_ASSETS: Partial<Record<TuiAgent, string>> = {
+   'command-code': commandCodeUrl,
+   continue: continueUrl,
+   cursor: cursorUrl,
++  'cursor-sdk': cursorUrl,
+   kimi: kimiUrl,
+   'mistral-vibe': mistralVibeUrl,
+   'qwen-code': qwenCodeUrl,
+diff --git a/src/renderer/src/components/onboarding/AgentStep.tsx b/src/renderer/src/components/onboarding/AgentStep.tsx
+index d89bd919c12fa43a0866ec2e85af82c798cb167e..866482bde58f64197b2499b9c20bea8a60fa7b0c 100644
+--- a/src/renderer/src/components/onboarding/AgentStep.tsx
++++ b/src/renderer/src/components/onboarding/AgentStep.tsx
+@@ -4,6 +4,7 @@ import { Trans } from 'react-i18next'
+ import { getAgentCatalog, type AgentCatalogEntry } from '@/lib/agent-catalog/agent-catalog'
+ import { Button } from '@/components/ui/button'
+ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
++import { isBundledChatOnlyAgent } from '../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
+ import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
+ import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
+ import { nativeChatPreferenceFor } from '../../../../shared/agent-launch/choices/structured-native-chat-launch-route'
+@@ -60,7 +61,6 @@ export function AgentStep({
+   onYoloPermissionsChange
+ }: AgentStepProps) {
+   const t = useTranslate()
+-  const agentCatalog = getAgentCatalog()
+   const gridFades = useScrollEdgeFades<HTMLElement>()
+   const chatMode = agentSurface === 'chat'
+   // Chat runs only on native installs; an agent found only in WSL opens in a terminal.
+@@ -72,6 +72,10 @@ export function AgentStep({
+     ...detectedSet,
+     ...(chatMode ? (chatDetected ?? []).filter(opensAsChat) : [])
+   ])
++  // A bundled chat has nothing to install, so it is listed only where its chat is available.
++  const agentCatalog = getAgentCatalog().filter(
++    (agent) => !isBundledChatOnlyAgent(agent.id) || availableDetected.has(agent.id)
++  )
+   const detected = agentCatalog.filter((agent) => availableDetected.has(agent.id))
+   const hasDetected = detected.length > 0
+   const anyChatDetected =
+diff --git a/src/renderer/src/components/settings/accounts/accounts-cursor-sdk-search.ts b/src/renderer/src/components/settings/accounts/accounts-cursor-sdk-search.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..df97615d12e9910fab5b3f38f2d6f061560678bd
+--- /dev/null
++++ b/src/renderer/src/components/settings/accounts/accounts-cursor-sdk-search.ts
+@@ -0,0 +1,32 @@
++import { translateSearchKeyword } from '../search/settings-search-keywords'
++import { translate } from '@/i18n/i18n'
++import { createLocalizedCatalog } from '@/i18n/localized-catalog'
++
++export const getAccountsCursorSdkSearchEntries = createLocalizedCatalog(() => [
++  {
++    targetSectionId: 'accounts-cursor-sdk',
++    title: translate('accounts.cursorSdk.keyLabel', 'Cursor SDK API key'),
++    keywords: [
++      ...translateSearchKeyword('accounts.cursorSdk.search.apiKey', 'API key'),
++      ...translateSearchKeyword('accounts.cursorSdk.search.models', 'models')
++    ]
++  },
++  {
++    targetSectionId: 'accounts-cursor-sdk-user-mcp',
++    title: translate('accounts.cursorSdk.userMcp.label', 'Load global Cursor MCP servers'),
++    keywords: [
++      ...translateSearchKeyword('accounts.cursorSdk.search.mcp', 'MCP'),
++      ...translateSearchKeyword('accounts.cursorSdk.search.mcpJson', 'mcp.json'),
++      ...translateSearchKeyword('accounts.cursorSdk.search.tools', 'tools')
++    ]
++  },
++  {
++    targetSectionId: 'accounts-cursor-sdk-mcp-prompts',
++    title: translate('accounts.cursorSdk.mcpPrompts.label', 'MCP sign-in and input prompts'),
++    keywords: [
++      ...translateSearchKeyword('accounts.cursorSdk.search.mcp', 'MCP'),
++      ...translateSearchKeyword('accounts.cursorSdk.search.signIn', 'sign in'),
++      ...translateSearchKeyword('accounts.cursorSdk.search.elicitation', 'elicitation')
++    ]
++  }
++])
+diff --git a/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx b/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
+index 557bb67429fa9ec07b5085031b6501b0416fbeee..e16acbea2b50be0bb1e39c69dc37703bd70c1661 100644
+--- a/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
++++ b/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
+@@ -1,3 +1,4 @@
++import { getAccountsCursorSdkSearchEntries } from './accounts-cursor-sdk-search'
+ import type { RateLimitState } from '../../../../../shared/agent-usage/rate-limits/rate-limit-types'
+ import type { FeatureInteractionId } from '../../../../../shared/feature-education/interactions/feature-interaction-catalog'
+ import { matchesSettingsSearch } from '../search/settings-search'
+@@ -10,6 +11,7 @@ import {
+   getAccountsZcodePlanSearchEntries
+ } from './accounts-search'
+ import { CopilotAccountsSection } from './providers/CopilotAccountsSection'
++import { CursorSdkAccountsSection } from './providers/CursorSdkAccountsSection'
+ import { CursorAccountsSection } from './providers/CursorAccountsSection'
+ import { DeepSeekAccountsSection } from './usage/DeepSeekAccountsSection'
+ import { MiniMaxAccountsSection } from './usage/MiniMaxAccountsSection'
+@@ -50,6 +52,9 @@ export function renderAccountsUsageSections(options: {
+         recordFeatureInteraction={recordFeatureInteraction}
+       />
+     ) : null,
++    matchesSettingsSearch(searchQuery, getAccountsCursorSdkSearchEntries()) ? (
++      <CursorSdkAccountsSection key={`cursor-sdk:${accountOwnerKey}`} host={usageCredentialHost} />
++    ) : null,
+     readsOwnerGrokCursor && matchesSettingsSearch(searchQuery, getAccountsCursorSearchEntries()) ? (
+       <CursorAccountsSection key="cursor" />
+     ) : null,
+diff --git a/src/renderer/src/components/settings/accounts/accounts-search.ts b/src/renderer/src/components/settings/accounts/accounts-search.ts
+index 6efb62097be75dc0b6cd87b3862d8af3246386f3..5f81448a6d0d87402d55da1ebe7d29b664539226 100644
+--- a/src/renderer/src/components/settings/accounts/accounts-search.ts
++++ b/src/renderer/src/components/settings/accounts/accounts-search.ts
+@@ -1,3 +1,4 @@
++import { getAccountsCursorSdkSearchEntries } from './accounts-cursor-sdk-search'
+ import type { SettingsSearchEntry } from '../search/settings-search'
+ import { translate } from '@/i18n/i18n'
+ import { translateSearchKeyword } from '../search/settings-search-keywords'
+@@ -285,6 +286,7 @@ export const getAccountsPaneSearchEntries = createLocalizedCatalog((): SettingsS
+   ...getAccountsAntigravitySearchEntries(),
+   ...getAccountsGeminiSearchEntries(),
+   ...getAccountsCursorSearchEntries(),
++  ...getAccountsCursorSdkSearchEntries(),
+   ...getAccountsCopilotSearchEntries(),
+   ...getAccountsZcodePlanSearchEntries(),
+   ...getAccountsDeepSeekSearchEntries()
+diff --git a/src/renderer/src/components/settings/accounts/providers/CursorSdkAccountsSection.tsx b/src/renderer/src/components/settings/accounts/providers/CursorSdkAccountsSection.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea5a0a1a934143f1118463b46c78e546424c96b5
+--- /dev/null
++++ b/src/renderer/src/components/settings/accounts/providers/CursorSdkAccountsSection.tsx
+@@ -0,0 +1,173 @@
++import { useEffect, useId, useState } from 'react'
++import { useTranslate } from '@/i18n/use-translate'
++import { AgentIcon } from '@/components/agent/icons/AgentIcon'
++import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
++import type { CursorSdkApiKeyStatus } from '../../../../../../shared/rpc-contract/accounts/cursor-sdk-accounts-params'
++import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++import { Button } from '../../../ui/button'
++import { Input } from '../../../ui/input'
++import { SettingsGroup } from '../../section-layout/SettingsGroup'
++import { getAccountsCursorSdkSearchEntries } from '../accounts-cursor-sdk-search'
++import { SearchableSetting } from '../../section-layout/SearchableSetting'
++import { CursorSdkOptionsSettings } from './CursorSdkOptionsSettings'
++import type { UsageCredentialHost } from '../usage/usage-credential-host'
++
++type Action = { action: 'status' | 'clear' } | { action: 'save'; apiKey: string }
++
++function callApiKey(owner: RuntimeClientTarget, params: Action) {
++  return callRuntimeRpc<CursorSdkApiKeyStatus>(owner, 'accounts.cursorSdkApiKey', params, {
++    timeoutMs: 45_000,
++    background: params.action === 'status'
++  })
++}
++
++export function CursorSdkAccountsSection({
++  host
++}: {
++  host: UsageCredentialHost
++}): React.JSX.Element {
++  const t = useTranslate()
++  const id = useId()
++  const [status, setStatus] = useState<CursorSdkApiKeyStatus | null>(null)
++  const [draft, setDraft] = useState('')
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  const environmentId = host.owner.kind === 'environment' ? host.owner.environmentId : undefined
++
++  useEffect(() => {
++    let current = true
++    const owner = environmentId
++      ? { kind: 'environment' as const, environmentId }
++      : { kind: 'local' as const }
++    void callApiKey(owner, { action: 'status' }).then(
++      (next) => {
++        if (current) {
++          setStatus(next)
++        }
++      },
++      () => {
++        if (current) {
++          setError(
++            t(
++              'accounts.cursorSdk.statusFailed',
++              'Could not read Cursor SDK status. Check the host connection and Orca version.'
++            )
++          )
++        }
++      }
++    )
++    return () => {
++      current = false
++    }
++  }, [environmentId, t])
++
++  const change = (action: Action): void => {
++    setBusy(true)
++    setError('')
++    void callApiKey(host.owner, action)
++      .then((next) => {
++        setStatus(next)
++        setDraft('')
++      })
++      .catch((cause: unknown) => {
++        setError(
++          cause instanceof Error
++            ? cause.message
++            : t('accounts.cursorSdk.changeFailed', 'Could not update this API key.')
++        )
++      })
++      .finally(() => setBusy(false))
++  }
++
++  const saved = status?.source === 'saved' || status?.source === 'unreadable'
++  const description = !status
++    ? t('accounts.cursorSdk.checking', 'Checking this host…')
++    : !status.available
++      ? t('accounts.cursorSdk.unavailable', 'Install an Orca build with Cursor SDK on this host.')
++      : status.source === 'saved'
++        ? t('accounts.cursorSdk.saved', 'API key verified and stored on this host.')
++        : status.source === 'unreadable'
++          ? t('accounts.cursorSdk.unreadable', 'Replace or clear the saved key on this host.')
++          : status.source === 'environment'
++            ? t('accounts.cursorSdk.environment', 'Using CURSOR_API_KEY from this host.')
++            : t('accounts.cursorSdk.missing', 'Paste a Cursor API key to load models on this host.')
++
++  return (
++    <SettingsGroup
++      title={
++        <span className="flex items-center gap-2">
++          <AgentIcon agent="cursor" size={16} />
++          {t('accounts.cursorSdk.title', 'Cursor SDK')}
++        </span>
++      }
++    >
++      <SearchableSetting
++        title={t('accounts.cursorSdk.keyLabel', 'Cursor SDK API key')}
++        id="accounts-cursor-sdk"
++        description={description}
++        keywords={getAccountsCursorSdkSearchEntries()[0].keywords}
++      >
++        <p className="mb-2 text-settings-detail text-muted-foreground">{description}</p>
++        <form
++          className="flex flex-wrap items-center gap-2"
++          onSubmit={(event) => {
++            event.preventDefault()
++            if (draft.trim() && !busy) {
++              change({ action: 'save', apiKey: draft })
++            }
++          }}
++        >
++          <Input
++            id={id}
++            aria-label={t('accounts.cursorSdk.keyLabel', 'Cursor SDK API key')}
++            aria-invalid={Boolean(error)}
++            aria-describedby={error ? `${id}-error` : undefined}
++            className="w-44"
++            type="password"
++            autoComplete="off"
++            spellCheck={false}
++            value={draft}
++            disabled={!status?.available || busy}
++            placeholder={
++              saved
++                ? t('accounts.cursorSdk.replace', 'Replacement key')
++                : t('accounts.cursorSdk.paste', 'Paste API key')
++            }
++            onChange={(event) => setDraft(event.target.value)}
++          />
++          <Button
++            type="submit"
++            size="sm"
++            className="w-32"
++            disabled={!status?.available || !draft.trim() || busy}
++          >
++            {busy
++              ? t('accounts.cursorSdk.pending', 'Working…')
++              : t('accounts.cursorSdk.save', 'Verify and save')}
++          </Button>
++          {saved && (
++            <Button
++              type="button"
++              size="sm"
++              variant="outline"
++              disabled={busy}
++              onClick={() => change({ action: 'clear' })}
++            >
++              {t('accounts.cursorSdk.clear', 'Clear')}
++            </Button>
++          )}
++          {error && (
++            <p
++              role="alert"
++              id={`${id}-error`}
++              className="w-full text-settings-detail text-destructive"
++            >
++              {error}
++            </p>
++          )}
++        </form>
++      </SearchableSetting>
++      {status?.available && <CursorSdkOptionsSettings host={host} />}
++    </SettingsGroup>
++  )
++}
+diff --git a/src/renderer/src/components/settings/accounts/providers/CursorSdkOptionsSettings.tsx b/src/renderer/src/components/settings/accounts/providers/CursorSdkOptionsSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5960e93f650a869c22854483e53aafa27b06c4fc
+--- /dev/null
++++ b/src/renderer/src/components/settings/accounts/providers/CursorSdkOptionsSettings.tsx
+@@ -0,0 +1,145 @@
++import { useEffect, useState } from 'react'
++import { useTranslate } from '@/i18n/use-translate'
++import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
++import type {
++  CursorSdkMcpElicitationMode,
++  CursorSdkOptionsStatus
++} from '../../../../../../shared/rpc-contract/accounts/cursor-sdk-accounts-params'
++import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++import {
++  SettingsRow,
++  SettingsSegmentedControl,
++  SettingsSwitchRow
++} from '../../form-controls/SettingsFormControls'
++import { SearchableSetting } from '../../section-layout/SearchableSetting'
++import { getAccountsCursorSdkSearchEntries } from '../accounts-cursor-sdk-search'
++import type { UsageCredentialHost } from '../usage/usage-credential-host'
++
++type Action =
++  | { action: 'status' }
++  | { action: 'save'; userMcp?: boolean; mcpElicitation?: CursorSdkMcpElicitationMode }
++
++function callOptions(owner: RuntimeClientTarget, params: Action) {
++  return callRuntimeRpc<CursorSdkOptionsStatus>(owner, 'accounts.cursorSdkOptions', params, {
++    timeoutMs: 45_000,
++    background: params.action === 'status'
++  })
++}
++
++export function CursorSdkOptionsSettings({
++  host
++}: {
++  host: UsageCredentialHost
++}): React.JSX.Element | null {
++  const t = useTranslate()
++  const [options, setOptions] = useState<CursorSdkOptionsStatus | null>(null)
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  const environmentId = host.owner.kind === 'environment' ? host.owner.environmentId : undefined
++  const [userMcpEntry, promptsEntry] = getAccountsCursorSdkSearchEntries().slice(1)
++
++  useEffect(() => {
++    let current = true
++    const owner = environmentId
++      ? { kind: 'environment' as const, environmentId }
++      : { kind: 'local' as const }
++    void callOptions(owner, { action: 'status' }).then(
++      (next) => {
++        if (current) {
++          setOptions(next)
++        }
++      },
++      () => {
++        if (current) {
++          setError(
++            t(
++              'accounts.cursorSdk.optionsFailed',
++              'Could not read Cursor SDK options. Check the host connection and Orca version.'
++            )
++          )
++        }
++      }
++    )
++    return () => {
++      current = false
++    }
++  }, [environmentId, t])
++
++  const save = (changes: Omit<Extract<Action, { action: 'save' }>, 'action'>): void => {
++    setBusy(true)
++    setError('')
++    void callOptions(host.owner, { action: 'save', ...changes })
++      .then(setOptions)
++      .catch((cause: unknown) => {
++        setError(
++          cause instanceof Error
++            ? cause.message
++            : t('accounts.cursorSdk.optionsSaveFailed', 'Could not save this setting.')
++        )
++      })
++      .finally(() => setBusy(false))
++  }
++
++  if (!options) {
++    return error ? (
++      <p role="alert" className="py-3 text-settings-detail text-destructive">
++        {error}
++      </p>
++    ) : null
++  }
++
++  return (
++    <>
++      <SearchableSetting {...userMcpEntry} id={userMcpEntry.targetSectionId}>
++        <SettingsSwitchRow
++          label={userMcpEntry.title}
++          description={t(
++            'accounts.cursorSdk.userMcp.description',
++            'Also load every server in ~/.cursor/mcp.json, which Orca cannot limit to a workspace or a bot. Servers from Settings → MCP always load. Applies to chats started afterwards.'
++          )}
++          checked={options.userMcp}
++          disabled={busy}
++          onChange={() => save({ userMcp: !options.userMcp })}
++        />
++      </SearchableSetting>
++      <SearchableSetting {...promptsEntry} id={promptsEntry.targetSectionId}>
++        <SettingsRow
++          label={promptsEntry.title}
++          description={t(
++            'accounts.cursorSdk.mcpPrompts.description',
++            'Offering prompts reconnects every MCP server on that turn, which adds about 7 seconds. Applies to chats started afterwards.'
++          )}
++          control={
++            <SettingsSegmentedControl<CursorSdkMcpElicitationMode>
++              ariaLabel={promptsEntry.title}
++              value={options.mcpElicitation}
++              onChange={(mcpElicitation) => save({ mcpElicitation })}
++              options={[
++                {
++                  value: 'first',
++                  label: t('accounts.cursorSdk.mcpPrompts.first', 'First turn'),
++                  disabled: busy
++                },
++                {
++                  value: 'always',
++                  label: t('accounts.cursorSdk.mcpPrompts.always', 'Every turn'),
++                  disabled: busy
++                },
++                {
++                  value: 'off',
++                  label: t('accounts.cursorSdk.mcpPrompts.off', 'Never'),
++                  disabled: busy
++                }
++              ]}
++            />
++          }
++        />
++      </SearchableSetting>
++      {error && (
++        <p role="alert" className="pb-3 text-settings-detail text-destructive">
++          {error}
++        </p>
++      )}
++    </>
++  )
++}
+diff --git a/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx b/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
+index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a58e951cf 100644
+--- a/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
++++ b/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
+@@ -42,6 +42,8 @@ const OPENS_AS_PLACEHOLDER: AgentOpensAs = { value: 'chat', cliMissing: false, o
+ 
+ export type AgentCatalogRowProps = {
+   agentId: TuiAgent
++  /** Runs only as a chat from a program bundled with Orca, so there is no CLI to install or override. */
++  bundledChat?: boolean
+   label: string
+   homepageUrl: string
+   defaultCmd: string
+@@ -83,6 +85,7 @@ export type AgentCatalogRowViewProps = AgentCatalogRowProps & {
+ 
+ export function AgentCatalogRow({
+   agentId,
++  bundledChat = false,
+   label,
+   homepageUrl,
+   defaultCmd,
+@@ -120,7 +123,7 @@ export function AgentCatalogRow({
+     <div
+       ref={rowRef}
+       data-agent-opens-as={opensAs ? '' : undefined}
+-      className={cn('py-3', !isDetected && !opensAs?.cliMissing && 'opacity-70')}
++      className={cn('py-3', !isDetected && !bundledChat && !opensAs?.cliMissing && 'opacity-70')}
+     >
+       {/* Clicking the row's empty space expands it; its controls and the name button handle their own clicks. */}
+       <div
+@@ -249,7 +252,7 @@ export function AgentCatalogRow({
+                   onClick={openAppHttpLinkFromAnchor}
+                   rel="noopener noreferrer"
+                 >
+-                  {isDetected
++                  {isDetected || bundledChat
+                     ? t('auto.components.settings.AgentsPane.fe4d630c94', 'Docs')
+                     : t('auto.components.settings.AgentsPane.f95b5c79b8', 'Install')}
+                   <ExternalLink className="ml-auto size-3" />
+@@ -281,7 +284,26 @@ export function AgentCatalogRow({
+             />
+           )}
+           {!isDetected && launchChoiceEditor?.(permissionRef)}
+-          {!isDetected && (
++          {bundledChat && (
++            <div>
++              {environmentEditor ?? (
++                <AgentDefaultEnvInput
++                  key={agentId}
++                  defaultEnv={defaultEnv}
++                  envOverride={envOverride}
++                  onSaveEnv={onSaveEnv}
++                />
++              )}
++              <p className="mt-2 text-[11px] text-muted-foreground">
++                {t(
++                  'settings.agents.bundledChatHint',
++                  '{{agent}} runs from the chat program bundled with Orca, so there is no CLI to install or override. Environment variables apply to its chats.',
++                  { agent: label }
++                )}
++              </p>
++            </div>
++          )}
++          {!isDetected && !bundledChat && (
+             <div>
+               <AgentCommandOverrideInput
+                 key={cmdOverride ?? defaultCmd}
+diff --git a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
+index 04847e1b292b5e51cd2a297719f93248d361634f..0cfecfa3996158577a6550a0cd98aacc49051fb2 100644
+--- a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
++++ b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
+@@ -42,6 +42,7 @@ import {
+   resolveTuiAgentLaunchEnv
+ } from '../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
+ import { isTuiAgentEnabled } from '../../../../../../shared/agent-launch/catalog/tui-agent-selection'
++import { isBundledChatOnlyAgent } from '../../../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
+ import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
+ import {
+   readChatProgram,
+@@ -152,6 +153,7 @@ export function AgentLaunchSettingsCatalog({
+     (agent) =>
+       !detectedIds?.has(agent.id) &&
+       !chatOnly.has(agent.id) &&
++      !isBundledChatOnlyAgent(agent.id) &&
+       (detectedIds !== null || chatAgents.includes(agent.id))
+   )
+   const save = (mutation: AgentLaunchSettingsMutation): void => {
+@@ -219,6 +221,7 @@ export function AgentLaunchSettingsCatalog({
+       <AgentCliUpdateButton detectionTarget={detectionTarget} agent={agent.id} />
+     ) : undefined,
+     agentId: agent.id,
++    bundledChat: isBundledChatOnlyAgent(agent.id),
+     label: agent.label,
+     homepageUrl: agent.homepageUrl,
+     defaultCmd: agent.cmd,
+diff --git a/src/renderer/src/lib/agent-catalog/agent-catalog-entries-secondary.ts b/src/renderer/src/lib/agent-catalog/agent-catalog-entries-secondary.ts
+index 3ca3d446c57842d43099ececa381ce4ea52a47e1..a9bb5aa9af6da7643099115088bbc85559881faa 100644
+--- a/src/renderer/src/lib/agent-catalog/agent-catalog-entries-secondary.ts
++++ b/src/renderer/src/lib/agent-catalog/agent-catalog-entries-secondary.ts
+@@ -90,6 +90,13 @@ export function secondaryAgentCatalogEntries(): AgentCatalogEntry[] {
+       cmd: 'cursor-agent',
+       homepageUrl: 'https://cursor.com/cli'
+     },
++    {
++      id: 'cursor-sdk',
++      label: translate('accounts.cursorSdk.title', 'Cursor SDK'),
++      cmd: 'orca-cursor-sdk',
++      searchAliases: ['cursor', 'sdk'],
++      homepageUrl: 'https://www.npmjs.com/package/@cursor/sdk'
++    },
+     {
+       id: 'droid',
+       label: translate('auto.lib.agent.catalog.739a930554', 'Droid'),
+diff --git a/src/renderer/src/lib/agent-session/launch/native-chat-provider-choice.ts b/src/renderer/src/lib/agent-session/launch/native-chat-provider-choice.ts
+index d07b8c8583e2d880f6c5ab650afa6fbf8e0fb9db..0dd4e47d0f5613cd6e0dd021b52d456a77f4a4b6 100644
+--- a/src/renderer/src/lib/agent-session/launch/native-chat-provider-choice.ts
++++ b/src/renderer/src/lib/agent-session/launch/native-chat-provider-choice.ts
+@@ -7,6 +7,7 @@ import {
+   normalizeNativeChatProviderChoices
+ } from '../../../../../shared/native-chat/settings/native-chat-providers'
+ import { nativeChatPreferenceFor } from '../../../../../shared/agent-launch/choices/structured-native-chat-launch-route'
++import { isBundledChatOnlyAgent } from '../../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
+ import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+ import { isTuiAgentEnabled } from '../../../../../shared/agent-launch/catalog/tui-agent-selection'
+ import { chatProviderAgents } from '@/runtime/native-chat/agent-catalogs/chat-provider-agents'
+@@ -111,7 +112,9 @@ export function buildAgentOpensAs({
+   /** Keep the choice for a turned-off agent so its row can show it grayed out. */
+   includeDisabled?: boolean
+ }): AgentOpensAs | undefined {
++  // A bundled chat has no CLI to choose instead.
+   const offered =
++    !isBundledChatOnlyAgent(agent) &&
+     chatProviderAgents(LOCAL_EXECUTION_HOST_ID, undefined).includes(agent) &&
+     (includeDisabled || isTuiAgentEnabled(agent, settings.disabledTuiAgents))
+   if (!offered) {
+diff --git a/src/shared/agent-launch/catalog/bundled-chat-only-agents.ts b/src/shared/agent-launch/catalog/bundled-chat-only-agents.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cb60991afc797e5963fd33f108f04723f66dfb6
+--- /dev/null
++++ b/src/shared/agent-launch/catalog/bundled-chat-only-agents.ts
+@@ -0,0 +1,8 @@
++import type { TuiAgent } from './tui-agent'
++
++/** Agents that run only as a chat from a program bundled with Orca: no CLI to detect, install, or override. */
++const BUNDLED_CHAT_ONLY_AGENTS: ReadonlySet<TuiAgent> = new Set<TuiAgent>(['cursor-sdk'])
++
++export function isBundledChatOnlyAgent(agent: TuiAgent): boolean {
++  return BUNDLED_CHAT_ONLY_AGENTS.has(agent)
++}
+diff --git a/src/shared/agent-launch/catalog/tui-agent-config.ts b/src/shared/agent-launch/catalog/tui-agent-config.ts
+index 380b112939cae82bc66e13dd1fa6aa1def226764..c2a8f57b51ac000521112ea1da41ff42944181f7 100644
+--- a/src/shared/agent-launch/catalog/tui-agent-config.ts
++++ b/src/shared/agent-launch/catalog/tui-agent-config.ts
+@@ -237,6 +237,7 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = {
+     detectCmd: 'cn',
+     promptInjectionMode: 'stdin-after-start'
+   },
++  'cursor-sdk': { detectCmd: 'orca-cursor-sdk', promptInjectionMode: 'argv' },
+   cursor: {
+     detectCmd: 'cursor-agent',
+     promptInjectionMode: 'argv',
+diff --git a/src/shared/agent-launch/catalog/tui-agent-detection-commands.ts b/src/shared/agent-launch/catalog/tui-agent-detection-commands.ts
+index c9a62fe00136edcd332a89f7d18b2d6d8f39c3df..f5a2d6a55ea91bfa5521ff77789c2955471d9581 100644
+--- a/src/shared/agent-launch/catalog/tui-agent-detection-commands.ts
++++ b/src/shared/agent-launch/catalog/tui-agent-detection-commands.ts
+@@ -1,3 +1,4 @@
++import { isBundledChatOnlyAgent } from './bundled-chat-only-agents'
+ import type { TuiAgent } from './tui-agent'
+ import { getTuiAgentDetectCommands, TUI_AGENT_CONFIG } from './tui-agent-config'
+ import type { TuiAgentConfig, TuiAgentDetectionRuntime } from './tui-agent-config-types'
+@@ -14,11 +15,13 @@ export type TuiAgentDetectionCommand = {
+ export const KNOWN_TUI_AGENT_DETECTION_COMMANDS = buildTuiAgentDetectionCommands()
+ 
+ function buildTuiAgentDetectionCommands(): TuiAgentDetectionCommand[] {
+-  return Object.entries(TUI_AGENT_CONFIG).flatMap(([id, config]) =>
+-    getTuiAgentDetectCommands(config).map((cmd) =>
+-      buildTuiAgentDetectionCommand(id as TuiAgent, cmd, config)
++  return Object.entries(TUI_AGENT_CONFIG)
++    .filter(([id]) => !isBundledChatOnlyAgent(id as TuiAgent))
++    .flatMap(([id, config]) =>
++      getTuiAgentDetectCommands(config).map((cmd) =>
++        buildTuiAgentDetectionCommand(id as TuiAgent, cmd, config)
++      )
+     )
+-  )
+ }
+ 
+ function buildTuiAgentDetectionCommand(
+diff --git a/src/shared/agent-launch/catalog/tui-agent-display-names.ts b/src/shared/agent-launch/catalog/tui-agent-display-names.ts
+index 28bd98378ef5efba15cd9b78f8d93d53c6f7c7a9..c7832af0a7757095bf2f701c695d3a0325654986 100644
+--- a/src/shared/agent-launch/catalog/tui-agent-display-names.ts
++++ b/src/shared/agent-launch/catalog/tui-agent-display-names.ts
+@@ -39,6 +39,7 @@ export const TUI_AGENT_DISPLAY_NAMES: Record<TuiAgent, string> = {
+   'command-code': 'Command Code',
+   continue: 'Continue',
+   cursor: 'Cursor',
++  'cursor-sdk': 'Cursor SDK',
+   droid: 'Droid',
+   kimi: 'Kimi',
+   'mistral-vibe': 'Mistral Vibe',
+diff --git a/src/shared/agent-launch/catalog/tui-agent-favicon-domains.ts b/src/shared/agent-launch/catalog/tui-agent-favicon-domains.ts
+index 50189d6720d664c0ad52beff5a8f2ca8d7531d99..7aa7476d95df5b8aab67fa30a2073a17824badd8 100644
+--- a/src/shared/agent-launch/catalog/tui-agent-favicon-domains.ts
++++ b/src/shared/agent-launch/catalog/tui-agent-favicon-domains.ts
+@@ -26,6 +26,7 @@ export const TUI_AGENT_FAVICON_DOMAINS: Partial<Record<TuiAgent, string>> = {
+   'command-code': 'commandcode.ai',
+   continue: 'continue.dev',
+   cursor: 'cursor.com',
++  'cursor-sdk': 'cursor.com',
+   kimi: 'moonshot.cn',
+   'mistral-vibe': 'mistral.ai',
+   'qwen-code': 'qwenlm.github.io',
+diff --git a/src/shared/agent-launch/catalog/tui-agent-selection.ts b/src/shared/agent-launch/catalog/tui-agent-selection.ts
+index 7539049fff00c81ca459bed9f8a6c6efeed7ae66..09547d5df0574d4a3f144ce8c7352348668c0843 100644
+--- a/src/shared/agent-launch/catalog/tui-agent-selection.ts
++++ b/src/shared/agent-launch/catalog/tui-agent-selection.ts
+@@ -59,6 +59,7 @@ export const TUI_AGENT_AUTO_PICK_ORDER = [
+   'command-code',
+   'continue',
+   'cursor',
++  'cursor-sdk',
+   'droid',
+   'kimi',
+   'mistral-vibe',
+diff --git a/src/shared/agent-launch/catalog/tui-agent.ts b/src/shared/agent-launch/catalog/tui-agent.ts
+index e6d908bcce1f2fcd451edeb4dc162ed673fbe677..3518e5e96822b7324f38bd374b193c91c055873a 100644
+--- a/src/shared/agent-launch/catalog/tui-agent.ts
++++ b/src/shared/agent-launch/catalog/tui-agent.ts
+@@ -28,6 +28,7 @@ export type TuiAgent =
+   | 'command-code'
+   | 'continue'
+   | 'cursor'
++  | 'cursor-sdk'
+   | 'droid' // Factory Droid
+   | 'kimi'
+   | 'mistral-vibe'
+diff --git a/src/shared/agent-launch/choices/structured-native-chat-launch-route.ts b/src/shared/agent-launch/choices/structured-native-chat-launch-route.ts
+index 3f4b4fa6e4ebe8545d3c2c499ab00ed5735b4fb4..fc466ed345d8d4b4d683b67d497fde04e0a4013c 100644
+--- a/src/shared/agent-launch/choices/structured-native-chat-launch-route.ts
++++ b/src/shared/agent-launch/choices/structured-native-chat-launch-route.ts
+@@ -59,6 +59,9 @@ export function nativeChatPreferenceFor(
+   settings: NativeChatDefaultSettings | null | undefined,
+   agent: string
+ ): boolean {
++  if (agent === 'cursor-sdk') {
++    return true
++  }
+   const override = settings?.nativeChatProviders?.[agent]
+   return typeof override === 'boolean' ? override : settings?.agentDefaultSurface === 'chat'
+ }
+diff --git a/src/shared/agent-launch/permissions/agent-chat-permission-support.ts b/src/shared/agent-launch/permissions/agent-chat-permission-support.ts
+index bc28108262a778c8eb7fcdc9ce1329fa62ded73d..119eccace915f031cbe5c1659d8cbacc2fa3005c 100644
+--- a/src/shared/agent-launch/permissions/agent-chat-permission-support.ts
++++ b/src/shared/agent-launch/permissions/agent-chat-permission-support.ts
+@@ -40,6 +40,7 @@ export const NATIVE_CHAT_AGENTS = [
+   'omp',
+   'copilot',
+   'cursor',
++  'cursor-sdk',
+   'kimi',
+   'kiro',
+   'pi',
+@@ -74,6 +75,7 @@ const AGENT_CHAT_PERMISSION_MODES_BY_AGENT: Record<
+   // Copilot ACP exposes native Manual (`off`), Assisted (`auto`), and Allow All (`on`) permissions.
+   copilot: ASK_WHEN_NEEDED_CHAT_PERMISSION_MODES,
+   cursor: ACP_CHAT_PERMISSION_MODES,
++  'cursor-sdk': null,
+   kimi: ASK_WHEN_NEEDED_CHAT_PERMISSION_MODES,
+   kiro: ACP_CHAT_PERMISSION_MODES,
+   goose: ASK_WHEN_NEEDED_CHAT_PERMISSION_MODES,
+diff --git a/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts b/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
+index 43c5a2f6c4b78224ac63c65a63bee900b384d853..18fba6ebb0411eb31e61de38488c7c9479d4f171 100644
+--- a/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
++++ b/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
+@@ -9,7 +9,7 @@ export function unpickedFastModeIsOff(agent: string): boolean {
+ 
+ /** Live chats list only the current model's options; the session-free listing knows the rest. */
+ export function fillsLiveModelsFromCatalog(agent: string): boolean {
+-  return usesModelSpecificAcpEfforts(agent) || agent === 'cursor'
++  return usesModelSpecificAcpEfforts(agent) || agent === 'cursor' || agent === 'cursor-sdk'
+ }
+ 
+ /** Its session-free listing can come back short (`agy models` on an eligibility hiccup) while its
+diff --git a/src/shared/agent-status/identity/agent-kind.ts b/src/shared/agent-status/identity/agent-kind.ts
+index 3d9f0eca93ef86fcd3cae3f45f9b1049de19b12b..af1bf76d50dcaf0b8244b67d1421fd8e8d71d764 100644
+--- a/src/shared/agent-status/identity/agent-kind.ts
++++ b/src/shared/agent-status/identity/agent-kind.ts
+@@ -36,6 +36,7 @@ const TUI_AGENT_KIND_BY_AGENT = {
+   'command-code': 'command-code',
+   continue: 'continue',
+   cursor: 'cursor',
++  'cursor-sdk': 'cursor-sdk',
+   droid: 'droid',
+   kimi: 'kimi',
+   'mistral-vibe': 'mistral-vibe',
+diff --git a/src/shared/agent-status/presentation/agent-type-icon-agent.ts b/src/shared/agent-status/presentation/agent-type-icon-agent.ts
+index 03523d6cae5ada76a6b13be72fc2b7d734f9dbf3..8b02ad53f1834aa7d9feff1bb711807369615687 100644
+--- a/src/shared/agent-status/presentation/agent-type-icon-agent.ts
++++ b/src/shared/agent-status/presentation/agent-type-icon-agent.ts
+@@ -33,6 +33,7 @@ const ICONABLE_AGENT_TYPES: Record<TerminalAgent, true> = {
+   'command-code': true,
+   continue: true,
+   cursor: true,
++  'cursor-sdk': true,
+   droid: true,
+   kimi: true,
+   'mistral-vibe': true,
+diff --git a/src/shared/agent-status/presentation/agent-type-label.ts b/src/shared/agent-status/presentation/agent-type-label.ts
+index 8fa622c6e2999161a776cc967bc8ef3c37f9ac93..abdc633a5be2aef53e40572e6d45e3fe5d73b208 100644
+--- a/src/shared/agent-status/presentation/agent-type-label.ts
++++ b/src/shared/agent-status/presentation/agent-type-label.ts
+@@ -21,6 +21,7 @@ const WELL_KNOWN_LABELS: Record<string, string> = {
+   cline: 'Cline',
+   'minimax-code': 'MiniMax Code',
+   cursor: 'Cursor',
++  'cursor-sdk': 'Cursor SDK',
+   aider: 'Aider',
+   pi: 'Pi',
+   omp: 'OMP',
+diff --git a/src/shared/bots/bot-record-schemas.ts b/src/shared/bots/bot-record-schemas.ts
+index ba8e0efb7ee8eddbaf64d17279087542973d91e2..afc62f5476d5efb0e02d53511cc2c7203df5fded 100644
+--- a/src/shared/bots/bot-record-schemas.ts
++++ b/src/shared/bots/bot-record-schemas.ts
+@@ -32,6 +32,7 @@ export const BOT_AGENTS = [
+   'omp',
+   'pi',
+   'cursor',
++  'cursor-sdk',
+   'hermes',
+   'copilot',
+   'opencode2',
+diff --git a/src/shared/bots/bot-skill-projects.ts b/src/shared/bots/bot-skill-projects.ts
+index 8e2eb664b29da23d29d8cf73023d95a7007293e8..e3c336d4d8ef14d70446726c1979624ffed7e3de 100644
+--- a/src/shared/bots/bot-skill-projects.ts
++++ b/src/shared/bots/bot-skill-projects.ts
+@@ -39,6 +39,7 @@ export const BOT_AGENTS_LISTING_LINKED_SKILLS: readonly string[] = [
+   'grok',
+   'antigravity',
+   'cursor',
++  'cursor-sdk',
+   'hermes',
+   'kimi',
+   'kiro',
+diff --git a/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts b/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
+index d731f79f128c0401a5fcdd1e3a0b080bb320ab69..8e0d1055a468333ba413bb4639a46cecd3b319b6 100644
+--- a/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
++++ b/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
+@@ -69,6 +69,7 @@ const NATIVE_CHAT_AGENT_PROFILES: Record<NativeChatAgent, NativeChatAgentProfile
+     skillSourceOwner: 'cursor',
+     readsSkillFoldersOf: ['claude', 'codex', 'grok']
+   },
++  'cursor-sdk': null,
+   opencode2: OPENCODE_PROFILE,
+   // agy reports its skills as commands; installed skills stay listed as skills beside them.
+   // agy also reads Gemini CLI's `~/.gemini/skills` (its chat homes link it).
+diff --git a/src/shared/rpc-contract/accounts/cursor-sdk-accounts-params.ts b/src/shared/rpc-contract/accounts/cursor-sdk-accounts-params.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..63af1db00fcdaf893d2a5676e84606165d81a8aa
+--- /dev/null
++++ b/src/shared/rpc-contract/accounts/cursor-sdk-accounts-params.ts
+@@ -0,0 +1,35 @@
++import { z } from 'zod'
++import { lazyZodSchema } from '../../schema/lazy-zod-schema'
++
++export const CursorSdkApiKeyParams = lazyZodSchema(() =>
++  z.discriminatedUnion('action', [
++    z.strictObject({ action: z.literal('status') }),
++    z.strictObject({ action: z.literal('save'), apiKey: z.string().trim().min(1).max(4096) }),
++    z.strictObject({ action: z.literal('clear') })
++  ])
++)
++
++export type CursorSdkApiKeyStatus = {
++  available: boolean
++  source: 'saved' | 'environment' | 'unreadable' | 'missing'
++}
++
++export const CURSOR_SDK_MCP_ELICITATION_MODES = ['first', 'always', 'off'] as const
++export type CursorSdkMcpElicitationMode = (typeof CURSOR_SDK_MCP_ELICITATION_MODES)[number]
++
++export const CursorSdkOptionsParams = lazyZodSchema(() =>
++  z.discriminatedUnion('action', [
++    z.strictObject({ action: z.literal('status') }),
++    z.strictObject({
++      action: z.literal('save'),
++      userMcp: z.boolean().optional(),
++      mcpElicitation: z.enum(CURSOR_SDK_MCP_ELICITATION_MODES).optional()
++    })
++  ])
++)
++
++/** What new Cursor SDK chats on the host launch with: a saved choice, else the host's environment. */
++export type CursorSdkOptionsStatus = {
++  userMcp: boolean
++  mcpElicitation: CursorSdkMcpElicitationMode
++}
+diff --git a/src/shared/rpc-contract/rpc-params-catalog.generated.ts b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+index 24379e468935bcb05cf54c922e6fa11ac7b60e6a..12c5f2a3da7968a2ed8928b71ae1f15f7b2a33fc 100644
+--- a/src/shared/rpc-contract/rpc-params-catalog.generated.ts
++++ b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+@@ -122,6 +122,10 @@ import {
+   AntigravityLoginUnsubscribeParams,
+   AntigravityUnheldTerminalsParams
+ } from './accounts/antigravity-accounts-params'
++import {
++  CursorSdkApiKeyParams,
++  CursorSdkOptionsParams
++} from './accounts/cursor-sdk-accounts-params'
+ import {
+   UsageCredentialApiKeyParams,
+   UsageCredentialSessionCookieParams
+@@ -1242,6 +1246,8 @@ export const RPC_PARAMS_BY_METHOD = {
+   'accounts.beginClaudeSignIn': BeginClaudeSignInParams,
+   'accounts.cancelClaudeSignIn': FinishClaudeSignInParams,
+   'accounts.consumeCodexResetCredit': ConsumeCodexResetCreditParams,
++  'accounts.cursorSdkApiKey': CursorSdkApiKeyParams,
++  'accounts.cursorSdkOptions': CursorSdkOptionsParams,
+   'accounts.deepseekClearApiKey': null,
+   'accounts.deepseekCredentialsStatus': null,
+   'accounts.deepseekSaveApiKey': UsageCredentialApiKeyParams,
+diff --git a/src/shared/skills/installation/skills-cli-agent-keys.ts b/src/shared/skills/installation/skills-cli-agent-keys.ts
+index f89007bb5ab1cf7ad02e430fa9830ef42e857404..f08ecaadaf8003ba5d883ac3fdba4b1594a16e7a 100644
+--- a/src/shared/skills/installation/skills-cli-agent-keys.ts
++++ b/src/shared/skills/installation/skills-cli-agent-keys.ts
+@@ -35,6 +35,7 @@ export const SKILLS_CLI_AGENT_KEY_BY_TUI_AGENT = {
+   'command-code': 'command-code',
+   continue: 'continue',
+   cursor: 'cursor',
++  'cursor-sdk': 'cursor',
+   droid: 'droid',
+   kimi: 'kimi-code-cli',
+   'mistral-vibe': 'mistral-vibe',
+diff --git a/src/shared/telemetry/schemas/telemetry-property-schemas.ts b/src/shared/telemetry/schemas/telemetry-property-schemas.ts
+index 0a8c530190eb749c9f0671ec244f91747e935d6d..9f8a97ad26cdbb8f27f2e3ff8fb814442f5faeb7 100644
+--- a/src/shared/telemetry/schemas/telemetry-property-schemas.ts
++++ b/src/shared/telemetry/schemas/telemetry-property-schemas.ts
+@@ -40,6 +40,7 @@ export const AGENT_KIND_VALUES = [
+   'command-code',
+   'continue',
+   'cursor',
++  'cursor-sdk',
+   'droid',
+   'kimi',
+   'mistral-vibe',

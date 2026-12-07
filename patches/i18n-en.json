@@ -1,0 +1,48 @@
+{
+  "settings": {
+    "agents": {
+      "bundledChatHint": "{{agent}} runs from the chat program bundled with Orca, so there is no CLI to install or override. Environment variables apply to its chats."
+    }
+  },
+  "accounts": {
+    "cursorSdk": {
+      "keyLabel": "Cursor SDK API key",
+      "search": {
+        "apiKey": "API key",
+        "models": "models",
+        "mcp": "MCP",
+        "mcpJson": "mcp.json",
+        "tools": "tools",
+        "signIn": "sign in",
+        "elicitation": "elicitation"
+      },
+      "optionsFailed": "Could not read Cursor SDK options. Check the host connection and Orca version.",
+      "optionsSaveFailed": "Could not save this setting.",
+      "userMcp": {
+        "label": "Load global Cursor MCP servers",
+        "description": "Also load every server in ~/.cursor/mcp.json, which Orca cannot limit to a workspace or a bot. Servers from Settings → MCP always load. Applies to chats started afterwards."
+      },
+      "mcpPrompts": {
+        "label": "MCP sign-in and input prompts",
+        "description": "Offering prompts reconnects every MCP server on that turn, which adds about 7 seconds. Applies to chats started afterwards.",
+        "first": "First turn",
+        "always": "Every turn",
+        "off": "Never"
+      },
+      "statusFailed": "Could not read Cursor SDK status. Check the host connection and Orca version.",
+      "changeFailed": "Could not update this API key.",
+      "checking": "Checking this host…",
+      "unavailable": "Install an Orca build with Cursor SDK on this host.",
+      "saved": "API key verified and stored on this host.",
+      "unreadable": "Replace or clear the saved key on this host.",
+      "environment": "Using CURSOR_API_KEY from this host.",
+      "missing": "Paste a Cursor API key to load models on this host.",
+      "title": "Cursor SDK",
+      "replace": "Replacement key",
+      "paste": "Paste API key",
+      "pending": "Working…",
+      "save": "Verify and save",
+      "clear": "Clear"
+    }
+  }
+}

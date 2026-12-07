@@ -1,0 +1,299 @@
+name: Build and release
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Upstream Orca tag such as v1.4.295. Empty means the latest stable release.
+        required: false
+        default: ''
+      publish:
+        description: Publish a GitHub release and update the Homebrew tap
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - patches/**
+      - integrations/**
+      - scripts/**
+      - homebrew/**
+      - .github/workflows/build-release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: stablyai/orca
+  TAP_REPO: buxuku/homebrew-tap
+  CASK_FILE: Casks/orca-cursor-sdk.rb
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      tap_tag: ${{ steps.plan.outputs.tap_tag }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ]; then
+            tag="$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected upstream tag '$tag'"
+            exit 1
+          fi
+          version="${tag#v}"
+
+          # A rebuild of an already released upstream version becomes v<version>-r2, -r3, ...
+          released="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName')"
+          release_tag="v$version"
+          already=false
+          if grep -qxF "$release_tag" <<<"$released"; then
+            already=true
+            last="$(grep -E "^v${version//./\\.}-r[0-9]+$" <<<"$released" | sed -E 's/.*-r//' | sort -n | tail -1 || true)"
+            release_tag="v$version-r$(( ${last:-1} + 1 ))"
+          fi
+
+          build=true
+          publish=false
+          case "$EVENT" in
+            schedule)
+              if [ "$already" = true ]; then build=false; else publish=true; fi
+              ;;
+            workflow_dispatch)
+              publish="$INPUT_PUBLISH"
+              ;;
+          esac
+
+          # Repair a tap that missed an update, for example when its push failed after the release was created.
+          tap_tag=""
+          if [ "$publish" = true ]; then
+            tap_tag="$release_tag"
+          elif [ "$EVENT" = schedule ]; then
+            latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+            in_tap="$(curl -fsSL "https://raw.githubusercontent.com/$TAP_REPO/main/$CASK_FILE" 2>/dev/null | sed -n 's/^ *version "\(.*\)"$/\1/p' || true)"
+            if [ -n "$latest" ] && [ "v$in_tap" != "$latest" ]; then tap_tag="$latest"; fi
+          fi
+
+          {
+            echo "build=$build"
+            echo "publish=$publish"
+            echo "upstream_tag=$tag"
+            echo "release_tag=$release_tag"
+            echo "tap_tag=$tap_tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "upstream=$tag release=$release_tag build=$build publish=$publish tap=${tap_tag:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    outputs:
+      upstream_sha: ${{ steps.upstream.outputs.sha }}
+    steps:
+      - name: Check out the overlay
+        uses: actions/checkout@v6
+        with:
+          path: overlay
+          persist-credentials: false
+
+      - name: Check out upstream Orca
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: refs/tags/${{ needs.plan.outputs.upstream_tag }}
+          path: orca
+          persist-credentials: false
+
+      - id: upstream
+        run: echo "sha=$(git -C orca rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Apply the Cursor SDK changes
+        run: overlay/scripts/apply-overlay.sh orca
+
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with:
+          working-directory: orca
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: orca/package.json
+          package-manager-cache: false
+
+      - name: Install Orca dependencies
+        working-directory: orca
+        run: pnpm install --frozen-lockfile
+
+      - name: Install mobile web dependencies
+        working-directory: orca/mobile
+        run: pnpm install --frozen-lockfile
+
+      - name: Install and test the adapter
+        working-directory: orca/integrations/cursor-sdk
+        run: |
+          npm ci
+          npm test
+
+      - name: Build and package Orca
+        working-directory: orca
+        run: |
+          pnpm run build:release
+          pnpm run ensure:electron-runtime
+          export ORCA_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)"
+          pnpm exec electron-builder --config integrations/cursor-sdk/electron-builder.macos.cjs --mac dmg --arm64 --publish never
+
+      - name: Verify the installer and packaged ACP bridge
+        working-directory: orca
+        run: |
+          app="dist/mac-arm64/Orca.app"
+          launcher="$app/Contents/Resources/cursor-sdk/cursor-sdk"
+          test -x "$launcher"
+          codesign --verify "$app"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"cursor/list_available_models","params":{}}' |
+            env -u CURSOR_API_KEY ORCA_CURSOR_SDK_REQUIRE_API_KEY=1 "$launcher" acp > "$RUNNER_TEMP/cursor-acp.jsonl"
+          jq -es 'any(.[]; .id == 1 and .result.agentInfo.name == "orca-cursor-sdk") and any(.[]; .id == 2 and .error.code == -32000)' "$RUNNER_TEMP/cursor-acp.jsonl"
+          test -x "$app/Contents/Resources/bin/orca"
+          hdiutil verify dist/orca-cursor-sdk-macos-arm64.dmg
+          (cd dist && shasum -a 256 orca-cursor-sdk-macos-arm64.dmg > orca-cursor-sdk-macos-arm64.dmg.sha256)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orca-cursor-sdk-macos-arm64
+          path: |
+            orca/dist/orca-cursor-sdk-macos-arm64.dmg
+            orca/dist/orca-cursor-sdk-macos-arm64.dmg.sha256
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: orca-cursor-sdk-macos-arm64
+          path: assets
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+          UPSTREAM_SHA: ${{ needs.build.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          sha256="$(cut -d' ' -f1 assets/orca-cursor-sdk-macos-arm64.dmg.sha256)"
+          cat > notes.md <<EOF
+          Orca ${UPSTREAM_TAG#v} with the Cursor SDK chat provider, built from [stablyai/orca ${UPSTREAM_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) (\`${UPSTREAM_SHA:0:12}\`) plus the patch in this repository at \`${GITHUB_SHA:0:12}\`.
+
+          Install on Apple Silicon:
+
+          \`\`\`sh
+          brew install --cask buxuku/tap/orca-cursor-sdk
+          \`\`\`
+
+          The app is ad hoc signed, not notarized. Homebrew clears the download quarantine flag during install; for a manual DMG install, run \`xattr -dr com.apple.quarantine /Applications/Orca.app\` once.
+
+          SHA-256 of \`orca-cursor-sdk-macos-arm64.dmg\`: \`${sha256}\`
+          EOF
+          version="${UPSTREAM_TAG#v}"
+          suffix="${RELEASE_TAG#"v$version"}"
+          gh release create "$RELEASE_TAG" assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Orca $version with Cursor SDK${suffix:+ revision ${suffix#-r}}" \
+            --notes-file notes.md \
+            --latest
+
+  tap:
+    needs: [plan, release]
+    # Also runs on its own when the plan found a stale tap and no release was needed.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.tap_tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the overlay
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check out the Homebrew tap
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.TAP_REPO }}
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Update the cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TAG: ${{ needs.plan.outputs.tap_tag }}
+        run: |
+          set -euo pipefail
+          version="${TAP_TAG#v}"
+          sha256="$(gh release download "$TAP_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg.sha256' --output - | cut -d' ' -f1)"
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Bad checksum for $TAP_TAG"; exit 1; }
+          mkdir -p "$(dirname "tap/$CASK_FILE")"
+          sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sha256/" homebrew/orca-cursor-sdk.rb.in > "tap/$CASK_FILE"
+          cd tap
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add "$CASK_FILE"
+          if git diff --staged --quiet; then
+            echo 'Tap already up to date'
+          else
+            git commit -m "Update orca-cursor-sdk to $version"
+            git push
+          fi
+
+  report-failure:
+    needs: [plan, build, release, tap]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Scheduled upstream build failed'
+          body="The scheduled build for upstream ${UPSTREAM_TAG:-(unknown)} failed: $RUN_URL"$'\n\n'"If the patch no longer applies, re-export it against the new release (see the README, \"Updating the patch\")."
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

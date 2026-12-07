@@ -108,6 +108,15 @@ export function setOption(models, selection, id, value) {
   return { ...selection, parameters: { ...selection.parameters, [id]: value } }
 }
 
+/** Tokens in the selected `context` parameter (including the model's default); undefined when the model has none. */
+export function contextWindow(models, selection) {
+  const model = models.find(({ id }) => id === selection.model)
+  const value = model && modelParams(model, selection.parameters).find(({ id }) => id === 'context')
+  const match = /^(\d+(?:\.\d+)?)([km])?$/i.exec(value?.value ?? '')
+  const unit = { k: 1e3, m: 1e6 }[match?.[2]?.toLowerCase()] ?? 1
+  return match ? Math.round(Number(match[1]) * unit) : undefined
+}
+
 export function sdkModel(models, selection) {
   const model = models.find(({ id }) => id === selection.model)
   if (!model) {
