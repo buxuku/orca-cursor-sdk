@@ -42,6 +42,7 @@ import {
   resolveTuiAgentLaunchEnv
 } from '../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { isTuiAgentEnabled } from '../../../../../../shared/agent-launch/catalog/tui-agent-selection'
+import { isBundledChatOnlyAgent } from '../../../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
 import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
 import {
   readChatProgram,
@@ -152,6 +153,7 @@ export function AgentLaunchSettingsCatalog({
     (agent) =>
       !detectedIds?.has(agent.id) &&
       !chatOnly.has(agent.id) &&
+      !isBundledChatOnlyAgent(agent.id) &&
       (detectedIds !== null || chatAgents.includes(agent.id))
   )
   const save = (mutation: AgentLaunchSettingsMutation): void => {
@@ -219,6 +221,7 @@ export function AgentLaunchSettingsCatalog({
       <AgentCliUpdateButton detectionTarget={detectionTarget} agent={agent.id} />
     ) : undefined,
     agentId: agent.id,
+    bundledChat: isBundledChatOnlyAgent(agent.id),
     label: agent.label,
     homepageUrl: agent.homepageUrl,
     defaultCmd: agent.cmd,

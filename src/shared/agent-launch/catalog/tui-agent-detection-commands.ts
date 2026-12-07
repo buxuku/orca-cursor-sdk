@@ -1,3 +1,4 @@
+import { isBundledChatOnlyAgent } from './bundled-chat-only-agents'
 import type { TuiAgent } from './tui-agent'
 import { getTuiAgentDetectCommands, TUI_AGENT_CONFIG } from './tui-agent-config'
 import type { TuiAgentConfig, TuiAgentDetectionRuntime } from './tui-agent-config-types'
@@ -15,7 +16,7 @@ export const KNOWN_TUI_AGENT_DETECTION_COMMANDS = buildTuiAgentDetectionCommands
 
 function buildTuiAgentDetectionCommands(): TuiAgentDetectionCommand[] {
   return Object.entries(TUI_AGENT_CONFIG)
-    .filter(([id]) => id !== 'cursor-sdk')
+    .filter(([id]) => !isBundledChatOnlyAgent(id as TuiAgent))
     .flatMap(([id, config]) =>
       getTuiAgentDetectCommands(config).map((cmd) =>
         buildTuiAgentDetectionCommand(id as TuiAgent, cmd, config)

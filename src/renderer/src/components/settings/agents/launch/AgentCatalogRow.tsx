@@ -42,6 +42,8 @@ const OPENS_AS_PLACEHOLDER: AgentOpensAs = { value: 'chat', cliMissing: false, o
 
 export type AgentCatalogRowProps = {
   agentId: TuiAgent
+  /** Runs only as a chat from a program bundled with Orca, so there is no CLI to install or override. */
+  bundledChat?: boolean
   label: string
   homepageUrl: string
   defaultCmd: string
@@ -83,6 +85,7 @@ export type AgentCatalogRowViewProps = AgentCatalogRowProps & {
 
 export function AgentCatalogRow({
   agentId,
+  bundledChat = false,
   label,
   homepageUrl,
   defaultCmd,
@@ -120,7 +123,7 @@ export function AgentCatalogRow({
     <div
       ref={rowRef}
       data-agent-opens-as={opensAs ? '' : undefined}
-      className={cn('py-3', !isDetected && !opensAs?.cliMissing && 'opacity-70')}
+      className={cn('py-3', !isDetected && !bundledChat && !opensAs?.cliMissing && 'opacity-70')}
     >
       {/* Clicking the row's empty space expands it; its controls and the name button handle their own clicks. */}
       <div
@@ -248,7 +251,7 @@ export function AgentCatalogRow({
                   onClick={openAppHttpLinkFromAnchor}
                   rel="noopener noreferrer"
                 >
-                  {isDetected
+                  {isDetected || bundledChat
                     ? t('auto.components.settings.AgentsPane.fe4d630c94', 'Docs')
                     : t('auto.components.settings.AgentsPane.f95b5c79b8', 'Install')}
                   <ExternalLink className="ml-auto size-3" />
@@ -280,7 +283,26 @@ export function AgentCatalogRow({
             />
           )}
           {!isDetected && launchChoiceEditor?.(permissionRef)}
-          {!isDetected && (
+          {bundledChat && (
+            <div>
+              {environmentEditor ?? (
+                <AgentDefaultEnvInput
+                  key={agentId}
+                  defaultEnv={defaultEnv}
+                  envOverride={envOverride}
+                  onSaveEnv={onSaveEnv}
+                />
+              )}
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {t(
+                  'settings.agents.bundledChatHint',
+                  '{{agent}} runs from the chat program bundled with Orca, so there is no CLI to install or override. Environment variables apply to its chats.',
+                  { agent: label }
+                )}
+              </p>
+            </div>
+          )}
+          {!isDetected && !bundledChat && (
             <div>
               <AgentCommandOverrideInput
                 key={cmdOverride ?? defaultCmd}

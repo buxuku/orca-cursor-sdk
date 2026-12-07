@@ -54,6 +54,7 @@ export const AGENT_FAVICON_ASSETS: Partial<Record<TuiAgent, string>> = {
   'command-code': commandCodeUrl,
   continue: continueUrl,
   cursor: cursorUrl,
+  'cursor-sdk': cursorUrl,
   kimi: kimiUrl,
   'mistral-vibe': mistralVibeUrl,
   'qwen-code': qwenCodeUrl,

@@ -7,6 +7,7 @@ import {
   normalizeNativeChatProviderChoices
 } from '../../../../../shared/native-chat/settings/native-chat-providers'
 import { nativeChatPreferenceFor } from '../../../../../shared/agent-launch/choices/structured-native-chat-launch-route'
+import { isBundledChatOnlyAgent } from '../../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import { isTuiAgentEnabled } from '../../../../../shared/agent-launch/catalog/tui-agent-selection'
 import { chatProviderAgents } from '@/runtime/native-chat/agent-catalogs/chat-provider-agents'
@@ -111,7 +112,9 @@ export function buildAgentOpensAs({
   /** Keep the choice for a turned-off agent so its row can show it grayed out. */
   includeDisabled?: boolean
 }): AgentOpensAs | undefined {
+  // A bundled chat has no CLI to choose instead.
   const offered =
+    !isBundledChatOnlyAgent(agent) &&
     chatProviderAgents(LOCAL_EXECUTION_HOST_ID, undefined).includes(agent) &&
     (includeDisabled || isTuiAgentEnabled(agent, settings.disabledTuiAgents))
   if (!offered) {

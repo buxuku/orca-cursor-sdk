@@ -91,6 +91,13 @@ export function secondaryAgentCatalogEntries(): AgentCatalogEntry[] {
       homepageUrl: 'https://cursor.com/cli'
     },
     {
+      id: 'cursor-sdk',
+      label: translate('accounts.cursorSdk.title', 'Cursor SDK'),
+      cmd: 'orca-cursor-sdk',
+      searchAliases: ['cursor', 'sdk'],
+      homepageUrl: 'https://www.npmjs.com/package/@cursor/sdk'
+    },
+    {
       id: 'droid',
       label: translate('auto.lib.agent.catalog.739a930554', 'Droid'),
       cmd: 'droid',

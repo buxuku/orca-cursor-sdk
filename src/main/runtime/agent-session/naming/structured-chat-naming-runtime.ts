@@ -73,13 +73,14 @@ export function structuredChatNamingDeps(
       })
       const useChatAgent = !recipe.agentId && !recipe.agentArgs?.trim()
       const log = { scope: 'conversation-name', sessionId: record.sessionId }
-      // These save every CLI run, so a naming run would sit in the user's own history.
+      // These save every CLI run, so a naming run would sit in the user's own history; cursor-sdk has no CLI to run.
       if (
         useChatAgent &&
         [
           'copilot',
           'kimi',
           'cursor',
+          'cursor-sdk',
           'hermes',
           'kiro',
           'goose',

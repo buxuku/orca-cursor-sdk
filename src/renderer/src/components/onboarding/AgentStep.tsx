@@ -4,6 +4,7 @@ import { Trans } from 'react-i18next'
 import { getAgentCatalog, type AgentCatalogEntry } from '@/lib/agent-catalog/agent-catalog'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { isBundledChatOnlyAgent } from '../../../../shared/agent-launch/catalog/bundled-chat-only-agents'
 import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import { nativeChatPreferenceFor } from '../../../../shared/agent-launch/choices/structured-native-chat-launch-route'
@@ -60,7 +61,6 @@ export function AgentStep({
   onYoloPermissionsChange
 }: AgentStepProps) {
   const t = useTranslate()
-  const agentCatalog = getAgentCatalog()
   const gridFades = useScrollEdgeFades<HTMLElement>()
   const chatMode = agentSurface === 'chat'
   // Chat runs only on native installs; an agent found only in WSL opens in a terminal.
@@ -72,6 +72,10 @@ export function AgentStep({
     ...detectedSet,
     ...(chatMode ? (chatDetected ?? []).filter(opensAsChat) : [])
   ])
+  // A bundled chat has nothing to install, so it is listed only where its chat is available.
+  const agentCatalog = getAgentCatalog().filter(
+    (agent) => !isBundledChatOnlyAgent(agent.id) || availableDetected.has(agent.id)
+  )
   const detected = agentCatalog.filter((agent) => availableDetected.has(agent.id))
   const hasDetected = detected.length > 0
   const anyChatDetected =
