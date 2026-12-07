@@ -19,7 +19,7 @@ For development, run `npm ci` in `integrations/cursor-sdk` before starting Orca 
 
 ## Environment variables
 
-Configure these in Orca under Settings → Agents → Cursor SDK → Environment (one `KEY=value` per line), or in the app's launch environment on the execution host. They apply to chats started afterwards.
+Orca has no settings row for these. Export them in the login shell of the execution host, for example `export ORCA_CURSOR_SDK_USER_MCP=1` in `~/.zshrc`. Chats inherit the login-shell environment while **Settings → Chat → Use your shell environment** is on (the default); when it is off, add the variable names under **Variables to pass from your shell**. Orca re-reads the shell environment at most every 10 seconds, so a chat started right after an edit can still see the old values.
 
 | Variable                          | Behavior                                                                                                                                                   |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
