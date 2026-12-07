@@ -8,7 +8,14 @@ import {
   createAgentPlatform
 } from '@cursor/sdk'
 import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable'
-import { configOptions, initialSelection, modelCatalog, sdkModel, setOption } from './models.mjs'
+import {
+  configOptions,
+  contextWindow,
+  initialSelection,
+  modelCatalog,
+  sdkModel,
+  setOption
+} from './models.mjs'
 import { acpMcpServers, mcpForRun } from './mcp-servers.mjs'
 import { sdkPrompt } from './prompt-blocks.mjs'
 import { publishRun } from './run-stream.mjs'
@@ -62,6 +69,25 @@ function mcpElicitation(ctx, signal) {
   }
 }
 
+// A handler makes the SDK rebuild a per-run MCP lease, respawning and reconnecting every MCP server (~7s/turn).
+function mcpElicitationOptions(session, client, signal) {
+  const mode = process.env.ORCA_CURSOR_SDK_MCP_ELICITATION ?? 'first'
+  const attach = mode === 'always' || (mode !== 'off' && !session.mcpElicitationOffered)
+  session.mcpElicitationOffered = true
+  return attach ? { local: { onMcpElicitation: mcpElicitation(client, signal) } } : {}
+}
+
+// A model call's input is the whole prompt, so the latest one is the live context; the turn's usage event sums every call.
+function contextUsageReporter(size, update) {
+  return async ({ update: delta }) => {
+    if (delta.type === 'model-call-completed' && delta.usage.inputTokens > 0) {
+      await update({ sessionUpdate: 'usage_update', size, used: delta.usage.inputTokens }).catch(
+        () => undefined
+      )
+    }
+  }
+}
+
 export function createCursorAgent(access, account, { requiresKey = false } = {}) {
   const sessions = new Map()
   let closing = false
@@ -74,7 +100,13 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
     .split(',')
     .map((source) => source.trim())
     .filter(Boolean)
-  const mcpSettingSources = settingsOverride === undefined ? ['project', 'user'] : settingSources
+  // Orca's MCP list is scoped per workspace and bot; ~/.cursor/mcp.json is neither, so it is opt-in.
+  const mcpSettingSources =
+    settingsOverride === undefined
+      ? process.env.ORCA_CURSOR_SDK_USER_MCP === '1'
+        ? ['project', 'user']
+        : ['project']
+      : settingSources
   let catalog
   const getCatalog = async () => {
     if (requiresKey && !access.apiKey) {
@@ -377,12 +409,14 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
       if (cancelled.aborted) {
         return { stopReason: 'cancelled' }
       }
+      const window = contextWindow(await getCatalog(), session.selection)
       operation.run = compact
         ? await handle.summarize()
         : await handle.send(message, {
             model: session.model,
             mode: session.selection.mode,
-            local: { onMcpElicitation: mcpElicitation(client, cancelled) }
+            ...(window ? { onDelta: contextUsageReporter(window, update) } : {}),
+            ...mcpElicitationOptions(session, client, cancelled)
           })
       void session.releaseWarmup()
       cancel = () => {

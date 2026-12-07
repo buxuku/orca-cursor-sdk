@@ -132,13 +132,6 @@ export async function publishRun(run, session, update) {
           ? { content: toolContent(event.name, event.result, session.cwd) }
           : {})
       })
-    } else if (event.type === 'usage') {
-      const context = session.selection.parameters.context
-      const match = typeof context === 'string' && /^(\d+)(k)?$/i.exec(context)
-      if (match && event.usage.inputTokens > 0) {
-        const size = Number(match[1]) * (match[2] ? 1000 : 1)
-        await update({ sessionUpdate: 'usage_update', size, used: event.usage.inputTokens })
-      }
     }
   }
 }
