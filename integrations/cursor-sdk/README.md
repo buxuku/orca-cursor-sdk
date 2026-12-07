@@ -26,10 +26,12 @@ Configure these in the Cursor SDK launch environment on the execution host.
 | `ORCA_CURSOR_SDK_MODEL`           | Model ID for a new chat. Defaults to the SDK's `default` model or the first catalog entry.                                                        |
 | `ORCA_CURSOR_SDK_TEAM_ID`         | Optional numeric Cursor team ID.                                                                                                                  |
 | `ORCA_CURSOR_SDK_TOOLS`           | Comma-separated SDK tool allowlist. When unset, Cursor selects its standard toolset. Example: `read,edit,grep,glob,shell,mcp,webSearch,webFetch`. |
-| `ORCA_CURSOR_SDK_SETTING_SOURCES` | Comma-separated Cursor settings sources. Defaults to `project,user,team,mdm,plugins`. An empty value disables ambient settings.                   |
+| `ORCA_CURSOR_SDK_SETTING_SOURCES` | Comma-separated Cursor settings sources. The Cursor SDK provider defaults to `project,team,mdm`.                                                  |
 | `ORCA_CURSOR_SDK_PROJECT_MCP`     | Set to `1` to load the workspace MCP file when the project setting source is enabled.                                                             |
 | `ORCA_CURSOR_SDK_SANDBOX`         | SDK sandbox and auto-review are enabled by default where supported. Set to `0` to run with the agent process's host permissions.                  |
 | `ORCA_CURSOR_SDK_STATE_DIR`       | SDK checkpoints and adapter state. Defaults to `orca-sdk-sessions` under `CURSOR_CONFIG_DIR` or `~/.cursor`.                                      |
+
+With the default settings sources, Orca also reads the user's MCP file. Set `ORCA_CURSOR_SDK_SETTING_SOURCES=project,user,team,mdm,plugins` to include ambient user settings and plugins. An empty value disables ambient settings and MCP file discovery.
 
 ## Updating the fork
 

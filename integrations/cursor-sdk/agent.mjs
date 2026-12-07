@@ -66,12 +66,15 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
   const sessions = new Map()
   let closing = false
   const configuredModel = process.env.ORCA_CURSOR_SDK_MODEL
+  const settingsOverride = process.env.ORCA_CURSOR_SDK_SETTING_SOURCES
+  // Ambient user and plugin context can add latency on every turn. Keep the legacy launch defaults.
   const settingSources = (
-    process.env.ORCA_CURSOR_SDK_SETTING_SOURCES ?? 'project,user,team,mdm,plugins'
+    settingsOverride ?? (requiresKey ? 'project,team,mdm' : 'project,user,team,mdm,plugins')
   )
     .split(',')
     .map((source) => source.trim())
     .filter(Boolean)
+  const mcpSettingSources = settingsOverride === undefined ? ['project', 'user'] : settingSources
   let catalog
   const getCatalog = async () => {
     if (requiresKey && !access.apiKey) {
@@ -100,7 +103,7 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
     const tools = process.env.ORCA_CURSOR_SDK_TOOLS
     return {
       ...access,
-      mcpServers: await mcpForRun(session.cwd, settingSources, session.mcpServers),
+      mcpServers: await mcpForRun(session.cwd, mcpSettingSources, session.mcpServers),
       ...(tools !== undefined
         ? {
             tools: tools
