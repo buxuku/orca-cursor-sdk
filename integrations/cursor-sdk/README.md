@@ -6,7 +6,9 @@ The Apple Silicon DMG bundles the Cursor SDK provider. On a paired workspace, in
 2. Under **Cursor SDK**, paste the API key and select **Verify and save**. Orca checks the host's model catalog before saving the key in encrypted host storage. A host with `CURSOR_API_KEY` in the Cursor SDK launch environment can use that key too.
 3. Choose **Cursor SDK** when opening a new chat. Choose **Cursor** for the original CLI chat, which uses `cursor-agent` and its own login.
 
-Existing SDK chats keep their Orca conversation history and reopen through the SDK when their original checkpoint, workspace, and credential identity are available. The previous integration's documented Cursor Command override is moved out of the Cursor CLI entry. Its referenced env file remains available to those older chats. Keep the original file and state directory until those chats have been verified after upgrade.
+Replacing the API key in **Settings → Accounts** keeps the local checkpoint for the same Orca chat, workspace, and configured team. The next successful open binds older checkpoints to that chat. Subsequent messages use the new key, so only use a key authorized to receive the conversation history.
+
+The previous integration's documented Cursor Command override is moved out of the Cursor CLI entry. Its referenced env file remains available to those older chats. Keep the original file and state directory until those chats have been verified after upgrade.
 
 For development, run `npm ci` in `integrations/cursor-sdk` before starting Orca from the source checkout. GitHub Actions builds the DMG from the `cursor-sdk` source branch. The DMG uses ad hoc signing.
 
