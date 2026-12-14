@@ -3,6 +3,10 @@ name: Build and release
 on:
   schedule:
     - cron: '17 1 * * *'
+  workflow_run:
+    workflows: ['Orca Cursor SDK macOS']
+    branches: [cursor-sdk]
+    types: [completed]
   workflow_dispatch:
     inputs:
       upstream_tag:
@@ -36,15 +40,53 @@ env:
 
 jobs:
   plan:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/cursor-sdk-macos.yml')
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      overlay_sha: ${{ steps.plan.outputs.overlay_sha }}
+      sdk_sha: ${{ steps.plan.outputs.sdk_sha }}
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
       upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
       tap_tag: ${{ steps.plan.outputs.tap_tag }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ (github.event_name == 'workflow_run' || github.event_name == 'schedule') && 'main' || github.sha }}
+          persist-credentials: ${{ github.event_name == 'workflow_run' || github.event_name == 'schedule' }}
+
+      - name: Sync the tested cursor-sdk branch tip
+        if: github.event_name == 'workflow_run' || github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdk="$(gh api "repos/$GITHUB_REPOSITORY/branches/cursor-sdk" --jq .commit.sha)"
+          if [ "$sdk" = "$(cat patches/CURSOR_SDK)" ]; then exit 0; fi
+          runs="repos/$GITHUB_REPOSITORY/actions/runs?branch=cursor-sdk&event=push&status=success&head_sha=$sdk"
+          tested="$(gh api "$runs" --jq '.workflow_runs[] | select(.path == ".github/workflows/cursor-sdk-macos.yml") | .head_sha')"
+          if ! grep -qxF "$sdk" <<< "$tested"; then
+            echo "Waiting for the cursor-sdk build of $sdk to succeed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          scripts/sync-cursor-sdk.sh "$sdk"
+          git add -A -- integrations/cursor-sdk patches
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync Cursor SDK from ${sdk:0:12}"
+          git push origin HEAD:main
+
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,18 +108,24 @@ jobs:
           # A rebuild of an already released upstream version becomes v<version>-r2, -r3, ...
           released="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName')"
           release_tag="v$version"
+          previous_tag="$release_tag"
           already=false
           if grep -qxF "$release_tag" <<<"$released"; then
             already=true
             last="$(grep -E "^v${version//./\\.}-r[0-9]+$" <<<"$released" | sed -E 's/.*-r//' | sort -n | tail -1 || true)"
+            if [ -n "$last" ]; then previous_tag="v$version-r$last"; fi
             release_tag="v$version-r$(( ${last:-1} + 1 ))"
           fi
 
           build=true
           publish=false
           case "$EVENT" in
-            schedule)
-              if [ "$already" = true ]; then build=false; else publish=true; fi
+            schedule|workflow_run)
+              if [ "$already" = true ]; then
+                git fetch --quiet --no-tags --depth=1 origin "refs/tags/$previous_tag"
+                if git diff --quiet FETCH_HEAD HEAD -- patches/CURSOR_SDK; then build=false; fi
+              fi
+              publish="$build"
               ;;
             workflow_dispatch)
               publish="$INPUT_PUBLISH"
@@ -95,6 +143,8 @@ jobs:
           fi
 
           {
+            echo "overlay_sha=$(git rev-parse HEAD)"
+            echo "sdk_sha=$(cat patches/CURSOR_SDK)"
             echo "build=$build"
             echo "publish=$publish"
             echo "upstream_tag=$tag"
@@ -117,6 +167,7 @@ jobs:
       - name: Check out the overlay
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.plan.outputs.overlay_sha }}
           path: overlay
           persist-credentials: false
 
@@ -171,6 +222,9 @@ jobs:
           app="dist/mac-arm64/Orca.app"
           launcher="$app/Contents/Resources/cursor-sdk/cursor-sdk"
           test -x "$launcher"
+          for module in integrations/cursor-sdk/*.mjs; do
+            cmp "$module" "$(dirname "$launcher")/$(basename "$module")"
+          done
           codesign --verify "$app"
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
@@ -209,11 +263,13 @@ jobs:
           RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
           UPSTREAM_SHA: ${{ needs.build.outputs.upstream_sha }}
+          OVERLAY_SHA: ${{ needs.plan.outputs.overlay_sha }}
+          SDK_SHA: ${{ needs.plan.outputs.sdk_sha }}
         run: |
           set -euo pipefail
           sha256="$(cut -d' ' -f1 assets/orca-cursor-sdk-macos-arm64.dmg.sha256)"
           cat > notes.md <<EOF
-          Orca ${UPSTREAM_TAG#v} with the Cursor SDK chat provider, built from [stablyai/orca ${UPSTREAM_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) (\`${UPSTREAM_SHA:0:12}\`) plus the patch in this repository at \`${GITHUB_SHA:0:12}\`.
+          Orca ${UPSTREAM_TAG#v} with the Cursor SDK chat provider, built from [stablyai/orca ${UPSTREAM_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) (\`${UPSTREAM_SHA:0:12}\`) plus the patch at \`${OVERLAY_SHA:0:12}\` and [Cursor SDK \`${SDK_SHA:0:12}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${SDK_SHA}).
 
           Install on Apple Silicon:
 
@@ -229,7 +285,7 @@ jobs:
           suffix="${RELEASE_TAG#"v$version"}"
           gh release create "$RELEASE_TAG" assets/* \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
+            --target "$OVERLAY_SHA" \
             --title "Orca $version with Cursor SDK${suffix:+ revision ${suffix#-r}}" \
             --notes-file notes.md \
             --latest
@@ -244,6 +300,7 @@ jobs:
       - name: Check out the overlay
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.plan.outputs.overlay_sha }}
           persist-credentials: false
 
       - name: Check out the Homebrew tap
@@ -277,7 +334,7 @@ jobs:
 
   report-failure:
     needs: [plan, build, release, tap]
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    if: ${{ failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_run') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -290,7 +347,7 @@ jobs:
         run: |
           set -euo pipefail
           title='Scheduled upstream build failed'
-          body="The scheduled build for upstream ${UPSTREAM_TAG:-(unknown)} failed: $RUN_URL"$'\n\n'"If the patch no longer applies, re-export it against the new release (see the README, \"Updating the patch\")."
+          body="The automated SDK sync or build for upstream ${UPSTREAM_TAG:-(unknown)} failed: $RUN_URL"$'\n\n'"If the patch no longer applies, re-export it against the new release (see the README, \"Updating the patch\")."
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"

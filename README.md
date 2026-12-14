@@ -1,6 +1,6 @@
 # Orca with Cursor SDK
 
-[Orca](https://github.com/stablyai/orca) with an extra **Cursor SDK** chat provider, built for Apple Silicon Macs. This repository does not contain a fork of Orca. It holds a patch and the provider's adapter, and a daily workflow applies them to the latest stable Orca release and publishes the result.
+[Orca](https://github.com/stablyai/orca) with an extra **Cursor SDK** chat provider, built for Apple Silicon Macs. The `cursor-sdk` branch is the development checkout. `main` holds the patch and adapter used to build releases against stable Orca tags.
 
 ## Install
 
@@ -20,11 +20,15 @@ Setup and capabilities of the provider are in [`integrations/cursor-sdk/README.m
 
 ## How releases are built
 
-[`build-release.yml`](.github/workflows/build-release.yml) runs every day at 01:17 UTC:
+[`build-release.yml`](.github/workflows/build-release.yml) runs daily at 01:17 UTC and after a successful **Orca Cursor SDK macOS** push build on `cursor-sdk`.
 
-1. Reads the latest stable release of `stablyai/orca`. If this repository already has a release for it, the run ends.
+The workflow checks the latest `cursor-sdk` commit for a successful branch build. It merges changes since [`patches/CURSOR_SDK`](patches/CURSOR_SDK) from `integrations/cursor-sdk`, `src`, `mobile/src` and `config` into `main`. For changes to Orca itself, it regenerates the patch against [`patches/BASE`](patches/BASE). If the source history is rewritten or a merge conflicts, reconcile the changes manually and update the recorded source commit. The daily run retries missed syncs and builds.
+
+Each automated run takes the following steps.
+
+1. Reads the latest stable release of `stablyai/orca`. Skips packaging if the latest revision for that tag already includes the recorded SDK commit.
 2. Checks out that tag, applies [`patches/`](patches) and [`integrations/cursor-sdk`](integrations/cursor-sdk), builds the DMG on a macOS runner, and smoke-tests the packaged ACP bridge.
-3. Creates a release named after the upstream version, such as `v1.4.295`, with the DMG and its SHA-256.
+3. Creates a release with the DMG, SHA-256 and the source commit IDs. An SDK update on the same upstream tag publishes a revision such as `v1.4.309-r2`.
 4. Renders [`homebrew/orca-cursor-sdk.rb.in`](homebrew/orca-cursor-sdk.rb.in) with the new version and checksum and pushes it to [`buxuku/homebrew-tap`](https://github.com/buxuku/homebrew-tap).
 
 If the patch no longer applies to a new release, the run fails and opens an issue. The last good release stays in place.

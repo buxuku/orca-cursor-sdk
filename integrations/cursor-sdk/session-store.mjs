@@ -50,7 +50,13 @@ export async function loadSession(sessionId, cwd, account) {
     }
     throw error
   }
-  if (record.cwd !== cwd || record.account !== account) {
+  // Older checkpoints have only a credential digest. Orca binds them to the chat after authentication.
+  const migrate = account.startsWith('orca:') && /^[a-f0-9]{64}$/.test(record.account)
+  if (
+    record.cwd !== cwd ||
+    sdkSessionId(record.agentId) !== sessionId ||
+    (record.account !== account && !migrate)
+  ) {
     throw RequestError.sessionNotFound(sessionId)
   }
   return record
@@ -62,8 +68,10 @@ export function sdkSessionId(agentId) {
   return sessionId
 }
 
-export function accountScope(identity, teamId) {
-  return createHash('sha256')
-    .update(JSON.stringify([identity, teamId]))
+export function accountScope(identity, teamId, orcaSessionId) {
+  const scope = orcaSessionId ? ['orca-session', orcaSessionId] : identity
+  const digest = createHash('sha256')
+    .update(JSON.stringify([scope, teamId]))
     .digest('hex')
+  return orcaSessionId ? `orca:${digest}` : digest
 }

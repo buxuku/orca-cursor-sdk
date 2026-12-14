@@ -236,8 +236,8 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
         session.selection = { ...initialSelection(models), mode: previous.mode }
       }
       session.model = sdkModel(models, session.selection)
-      if (!previous) {
-        await persist(session, session.selection)
+      if (!previous || session.account !== account) {
+        await persist(session, previous ?? session.selection)
       }
       const description = await describe(session, client)
       if (closing) {

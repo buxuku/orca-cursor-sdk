@@ -34,9 +34,9 @@ if (args.includes('--version')) {
   const identity = credentials?.email
     ? ['sdk-login', credentials.backendUrl, credentials.email]
     : ['api-key', access.apiKey]
-  await createCursorAgent(access, accountScope(identity, access.teamId), { requiresKey }).connect(
-    wire
-  )
+  const orcaSessionId = requiresKey ? process.env.ORCA_AGENT_SESSION_ID : undefined
+  const account = accountScope(identity, access.teamId, orcaSessionId)
+  await createCursorAgent(access, account, { requiresKey }).connect(wire)
 } else if (args.includes('login') || args.includes('status') || args.includes('logout')) {
   const { Cursor } = await import('@cursor/sdk')
   if (args.includes('login')) {
