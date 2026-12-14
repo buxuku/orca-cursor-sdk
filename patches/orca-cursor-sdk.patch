@@ -1,5 +1,13 @@
+diff --git "a/C:\\Users\\tester/.gemini/antigravity-cli/installation_id" "b/C:\\Users\\tester/.gemini/antigravity-cli/installation_id"
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b25c0846133f12aaf7c26cd3e84f1c6ac4aba20
+--- /dev/null
++++ "b/C:\\Users\\tester/.gemini/antigravity-cli/installation_id"
+@@ -0,0 +1 @@
++1f661714-ef7c-4b46-9957-7bcecea7dfb7
+\ No newline at end of file
 diff --git a/config/scripts/ci/unit-selection/check-test-file-runners.mjs b/config/scripts/ci/unit-selection/check-test-file-runners.mjs
-index 3961b3169adc368b917fa56b4bca1c78bba5bce6..9c46650872e4db2a5fd83ee353307a6b326e49d4 100644
+index 3961b3169adc368b917fa56b4bca1c78bba5bce6..a974e8c81395672dc1c8733e1af2e6afd07c0072 100644
 --- a/config/scripts/ci/unit-selection/check-test-file-runners.mjs
 +++ b/config/scripts/ci/unit-selection/check-test-file-runners.mjs
 @@ -16,6 +16,12 @@ const TEST_FILE_NAME = /\.(?:test|spec|e2e|bench)\.[cm]?[jt]sx?$/
@@ -9,8 +17,8 @@ index 3961b3169adc368b917fa56b4bca1c78bba5bce6..9c46650872e4db2a5fd83ee353307a6b
 +  {
 +    name: 'Cursor SDK adapter',
 +    include: ['integrations/cursor-sdk/test/**/*.mjs'],
-+    sources: ['.github/workflows/cursor-sdk-macos.yml', 'integrations/cursor-sdk/package.json'],
-+    mirrors: ['working-directory: integrations/cursor-sdk', '"test": "node --test"']
++    sources: ['integrations/cursor-sdk/package.json'],
++    mirrors: ['"test": "node --test"']
 +  },
    {
      name: 'Playwright e2e',
@@ -43,18 +51,18 @@ index 7fb171d964ba045923514cd3726ac1b21bc16dfb..00c973ddd852bd7b46e3f9f534a0d0d5
      return resolve(pathEnv)
    }
 diff --git a/src/main/acp/launch/acp-launch-contract.ts b/src/main/acp/launch/acp-launch-contract.ts
-index 401aeb86fadede319db57e78835007593eb7be34..925171cd7ec7871b59c31a3b8be940d007c418c5 100644
+index 41f15d2295744eab0ca41cba9b6cc15f672adcf3..c29deae1552385c2b17a9c86a71c81266b750587 100644
 --- a/src/main/acp/launch/acp-launch-contract.ts
 +++ b/src/main/acp/launch/acp-launch-contract.ts
-@@ -15,6 +15,7 @@ import type {
+@@ -16,6 +16,7 @@ import type {
  
  import type { StructuredAgentSessionGoneRun } from '../../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
  import type { AcpSignInWatch } from '../process/acp-agent-connection'
 +import type { AcpLaunchSettings } from './acp-launch-invocation'
  import type { AcpLaunchGate } from './acp-launch-gate'
- import type { PublishSharedToolProcessSessionEnv } from '../../runtime/agent-session/environment/shared-tool-process-session-env'
- import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
-@@ -138,6 +139,12 @@ export type AcpKeptLaunch = 'running' | 'only'
+ import type {
+   PublishSharedToolProcessSessionEnv,
+@@ -118,6 +119,12 @@ export type AcpKeptLaunch = 'running' | 'only'
  export type AcpLaunchSpec = {
    agent: TuiAgent
    command: string
@@ -66,12 +74,68 @@ index 401aeb86fadede319db57e78835007593eb7be34..925171cd7ec7871b59c31a3b8be940d0
 +  }): Promise<Record<string, string>>
    /** The terminal agent's Command setting may name a different program than this chat server. */
    ignoreAgentCommandSetting?: true
-   /** `model` is the chat's saved model, passed only to specs that launch with it. */
+   /** `model` is the chat's saved model, passed only to specs that launch with it; `additionalDirs`
+diff --git a/src/main/acp/launch/acp-launch-invocation.ts b/src/main/acp/launch/acp-launch-invocation.ts
+index 660f3981da918311c26b5c711fcebddbbcb0304a..d908d2eaac8db82af4ff39ef513a25e3f94a06ff 100644
+--- a/src/main/acp/launch/acp-launch-invocation.ts
++++ b/src/main/acp/launch/acp-launch-invocation.ts
+@@ -1,13 +1,16 @@
+ // What a chat's or probe's launch runs, and what resolving it reads.
+-import type {
+-  StructuredAgentCommand,
+-  StructuredAgentCommandSettings,
+-  StructuredAgentResolutionOperation
++import {
++  assertStructuredAgentResolutionCurrent,
++  type StructuredAgentCommand,
++  type StructuredAgentCommandSettings,
++  type StructuredAgentResolutionOperation
+ } from '../../native-chat/agent-launch/structured-agent-command-resolution'
+ import type { AntigravityChatAuthConfig } from '../../../shared/agent-accounts/antigravity/antigravity-chat-auth-config'
+ import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+ import type { StructuredAgentLaunchBasis } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
+ import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
++import { antigravityChatAuthEnvironment } from '../../antigravity/antigravity-chat-auth-environment'
++import { overlayLaunchEnvironment } from '../../../shared/shell/launch/environment-overlay'
+ import type { AcpKeptLaunch, AcpLaunchSpec } from './acp-launch-contract'
+ import type { AcpStructuredLaunchPartDeps } from './acp-structured-launch-resolution'
+ 
+@@ -43,6 +46,30 @@ export type AcpLaunchInvocation = StructuredAgentCommand & {
+   antigravityChatAuth?: AntigravityChatAuthConfig
+ }
+ 
++export async function resolveAcpLaunchEnvironment(
++  spec: AcpLaunchSpec,
++  env: Record<string, string>,
++  deps: Pick<AcpLaunchInvocationDeps, 'inheritedEnv' | 'dataDirectory' | 'operation'>,
++  auth: AntigravityChatAuthConfig | undefined,
++  commandSettings: AcpLaunchSettings | undefined
++): Promise<Pick<AcpLaunchInvocation, 'env' | 'envToDelete'>> {
++  const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
++  const authEnv = auth ? await antigravityChatAuthEnvironment(auth, env) : undefined
++  const providerEnv = await spec.launchEnvironment?.({
++    env,
++    stateDirectory: deps.dataDirectory,
++    settings: commandSettings
++  })
++  assertStructuredAgentResolutionCurrent(deps.operation)
++  return overlayLaunchEnvironment(
++    { env, envToDelete: scrubbed },
++    process.platform,
++    authEnv,
++    providerEnv,
++    spec.env
++  )
++}
++
+ /** The working directory a launch's process spawns in; see `AcpLaunchSpec.processCwd`. */
+ export async function acpProcessCwd(launch: {
+   spec: Pick<AcpLaunchSpec, 'processCwd'>
 diff --git a/src/main/acp/launch/acp-launch-registry.ts b/src/main/acp/launch/acp-launch-registry.ts
-index 2b86ee54a4603321595d9e8808d65f3587cd89d9..d7e5e0e5ac064af545e26118047524183e97867b 100644
+index 81cdf12f3bd74650587430c1d0fd49612f52bc3f..ffb1c8f7cdb1b67d9d8799f9b9eacc4dc4bf8fcd 100644
 --- a/src/main/acp/launch/acp-launch-registry.ts
 +++ b/src/main/acp/launch/acp-launch-registry.ts
-@@ -34,6 +34,7 @@ import { OMP_TRANSCRIPT_IMPORT } from '../../omp/omp-transcript-import'
+@@ -35,6 +35,7 @@ import { OMP_TRANSCRIPT_IMPORT } from '../../omp/omp-transcript-import'
  import { ANTIGRAVITY_LAUNCH_SPEC } from '../../antigravity/antigravity-acp-launch-spec'
  import { COPILOT_LAUNCH_SPEC } from '../../copilot/copilot-acp-launch-spec'
  import { KIMI_LAUNCH_SPEC } from '../../kimi/kimi-acp-launch-spec'
@@ -79,7 +143,7 @@ index 2b86ee54a4603321595d9e8808d65f3587cd89d9..d7e5e0e5ac064af545e2611804752418
  import { CURSOR_LAUNCH_SPEC } from '../../cursor/cursor-acp-launch-spec'
  import { HERMES_LAUNCH_SPEC } from '../../hermes/hermes-acp-launch-spec'
  import { KIRO_LAUNCH_SPEC } from '../../kiro/kiro-acp-launch-spec'
-@@ -185,6 +186,7 @@ export const ACP_LAUNCH_SPECS: readonly AcpLaunchSpec[] = [
+@@ -201,6 +202,7 @@ export const ACP_LAUNCH_SPECS: readonly AcpLaunchSpec[] = [
    COPILOT_LAUNCH_SPEC,
    KIMI_LAUNCH_SPEC,
    CURSOR_LAUNCH_SPEC,
@@ -88,39 +152,55 @@ index 2b86ee54a4603321595d9e8808d65f3587cd89d9..d7e5e0e5ac064af545e2611804752418
    KIRO_LAUNCH_SPEC,
    GOOSE_LAUNCH_SPEC,
 diff --git a/src/main/acp/launch/acp-structured-launch-resolution.ts b/src/main/acp/launch/acp-structured-launch-resolution.ts
-index 4f14bfc977b40b2fa722ae0957bdeb00d16ba1bd..49705eb6b43822e6559a70a5661bca34ce182ddf 100644
+index 180dbd934347b8360d55a47255bf058fbba490ce..18f5f796d0f57bc77152eaaf85c0d4f2bcc1d90c 100644
 --- a/src/main/acp/launch/acp-structured-launch-resolution.ts
 +++ b/src/main/acp/launch/acp-structured-launch-resolution.ts
-@@ -44,6 +44,7 @@ import {
-   type AcpInstructionsLaunchFields
+@@ -1,7 +1,4 @@
+-import {
+-  antigravityChatAuthEnvironment,
+-  launchAntigravityChatAuth
+-} from '../../antigravity/antigravity-chat-auth-environment'
++import { launchAntigravityChatAuth } from '../../antigravity/antigravity-chat-auth-environment'
+ import { resolveAcpVersionedSpec } from './acp-launch-version'
+ import type { McpServer } from '../generated/acp-protocol.generated'
+ import { botToolsOffInstruction } from '../../bots/bot-launch-tools'
+@@ -42,6 +39,8 @@ import {
+   type AcpVisualsLaunchFields
  } from './acp-visuals-instructions'
  import { withAcpToolFreeFolder } from '../session/acp-tool-free-run'
 +import { legacyCursorSdkLaunchSpec } from '../../cursor-sdk/cursor-sdk-acp-launch-spec'
- import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
++
+ export { acpProcessEnvironment } from './acp-launch-invocation'
  
- /** The environment a launch's process gets; see `AcpLaunchSpec.sharedToolProcess`. */
-@@ -156,13 +157,17 @@ async function readAcpLaunchInvocation(
+ export type AcpStructuredLaunch = StructuredAgentCommand &
+@@ -116,6 +115,7 @@ export type {
+   AcpLaunchSettings
+ } from './acp-launch-invocation'
+ import {
++  resolveAcpLaunchEnvironment,
+   resolveAcpLaunchUserOverrides,
+   type AcpLaunchInvocation,
+   type AcpLaunchInvocationDeps
+@@ -153,17 +153,7 @@ async function readAcpLaunchInvocation(
+   const spec = baseSpec.dialectForAuth
+     ? { ...baseSpec, dialect: baseSpec.dialectForAuth(auth) }
      : baseSpec
-   const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
-   const authEnv = auth ? await antigravityChatAuthEnvironment(auth, env) : undefined
+-  const scrubbed = spec.scrubEnvironment?.(env, deps.inheritedEnv ?? process.env, auth) ?? []
+-  const authEnv = auth ? await antigravityChatAuthEnvironment(auth, env) : undefined
 -  if (auth) {
 -    assertStructuredAgentResolutionCurrent(deps.operation)
 -  }
-+  const providerEnv = await spec.launchEnvironment?.({
-+    env,
-+    stateDirectory: deps.dataDirectory,
-+    settings: commandSettings
-+  })
-+  assertStructuredAgentResolutionCurrent(deps.operation)
-   const resolved = overlayLaunchEnvironment(
-     { env, envToDelete: scrubbed },
-     process.platform,
-     authEnv,
-+    providerEnv,
-     spec.env
-   )
+-  const resolved = overlayLaunchEnvironment(
+-    { env, envToDelete: scrubbed },
+-    process.platform,
+-    authEnv,
+-    spec.env
+-  )
++  const resolved = await resolveAcpLaunchEnvironment(spec, env, deps, auth, commandSettings)
    const kept =
-@@ -172,7 +177,8 @@ async function readAcpLaunchInvocation(
+     deps.chat !== undefined &&
+     acpSpecRelays(spec) &&
+@@ -171,7 +161,8 @@ async function readAcpLaunchInvocation(
    let invocation: StructuredAgentCommand & { version?: string; kept?: contract.AcpKeptLaunch }
    try {
      invocation = {
@@ -130,7 +210,7 @@ index 4f14bfc977b40b2fa722ae0957bdeb00d16ba1bd..49705eb6b43822e6559a70a5661bca34
        ...(kept ? { kept: 'running' } : {})
      }
    } catch (error) {
-@@ -192,7 +198,8 @@ export function acpStructuredLaunchPart(
+@@ -191,7 +182,8 @@ export function acpStructuredLaunchPart(
      const { record } = basis
      const movedHome = await homeBeforeFirstTurn(agentSpec, record, basis, deps.dataDirectory)
      const accountHome = movedHome ?? record.accountHome
@@ -141,7 +221,7 @@ index 4f14bfc977b40b2fa722ae0957bdeb00d16ba1bd..49705eb6b43822e6559a70a5661bca34
        resolveEnvironment: basis.baseEnvironment,
        resolveLaunchEnv: () => basis.launchEnv(),
 diff --git a/src/main/acp/session/acp-structured-agent-definitions.ts b/src/main/acp/session/acp-structured-agent-definitions.ts
-index a681443ee8d5bbdbd9ca3ddd1f217c52923a5a3e..dc7b1bce890d2df12c257363f9cfb275bcb6f11e 100644
+index 5e3d7f7ea872b0549ac4f4563810b4324f2ef8c7..422d6344bf122b136df1a89cca74b0d484b817cf 100644
 --- a/src/main/acp/session/acp-structured-agent-definitions.ts
 +++ b/src/main/acp/session/acp-structured-agent-definitions.ts
 @@ -43,7 +43,7 @@ export function acpStructuredAgentDefinition(spec: AcpLaunchSpec): StructuredAge
@@ -340,13 +420,14 @@ index 0000000000000000000000000000000000000000..78597d8022cd74c94f704e2b42c4be6d
 +}
 diff --git a/src/main/cursor-sdk/cursor-sdk-legacy-command.ts b/src/main/cursor-sdk/cursor-sdk-legacy-command.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d306146e7494866b8898c57ba829fca8031d8e30
+index 0000000000000000000000000000000000000000..9d5c74455b72742cbae5851734eb6ebb5c021b61
 --- /dev/null
 +++ b/src/main/cursor-sdk/cursor-sdk-legacy-command.ts
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,60 @@
 +import { isAbsolute } from 'node:path'
 +import { readFile } from 'node:fs/promises'
 +import { parseEnv } from 'node:util'
++import type { GlobalSettings } from '../../shared/settings/global-settings-types'
 +import { structuredAgentCommandPlan } from '../../shared/agent-launch/startup/tui-agent-launch-command-override'
 +
 +const ENTRY = /[/\\](?:Resources[/\\]cursor-sdk|integrations[/\\]cursor-sdk)[/\\]cursor-sdk\.mjs$/
@@ -371,8 +452,15 @@ index 0000000000000000000000000000000000000000..d306146e7494866b8898c57ba829fca8
 +  return envFile && isAbsolute(envFile) ? { envFile } : null
 +}
 +
-+export function isLegacyCursorSdkCommand(command: string): boolean {
-+  return legacyCommand(command) !== null
++export function migrateCursorSdkCommand(
++  overrides: GlobalSettings['agentCmdOverrides'] | undefined
++) {
++  const cursor = overrides?.cursor
++  if (!cursor || !legacyCommand(cursor)) {
++    return overrides
++  }
++  const { cursor: legacySdkCommand, ...rest } = overrides
++  return { ...rest, 'cursor-sdk': rest['cursor-sdk'] ?? legacySdkCommand }
 +}
 +
 +export async function readLegacyCursorSdkEnvironment(
@@ -440,10 +528,10 @@ index 0000000000000000000000000000000000000000..51cc9aad08120bc8735b7447c402b88e
 +})
 diff --git a/src/main/cursor-sdk/cursor-sdk-options-store.ts b/src/main/cursor-sdk/cursor-sdk-options-store.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9c121aa89b58f8b8b9749f2b7fe50c2715474ec
+index 0000000000000000000000000000000000000000..65212d84395500bd8a68598cc1bdaac4339ebf40
 --- /dev/null
 +++ b/src/main/cursor-sdk/cursor-sdk-options-store.ts
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,72 @@
 +import { mkdir, readFile } from 'node:fs/promises'
 +import { dirname, join } from 'node:path'
 +import {
@@ -464,11 +552,14 @@ index 0000000000000000000000000000000000000000..e9c121aa89b58f8b8b9749f2b7fe50c2
 +}
 +
 +function savedOptionsFrom(value: unknown): SavedCursorSdkOptions {
-+  const record =
-+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
-+  const mode = CURSOR_SDK_MCP_ELICITATION_MODES.find((entry) => entry === record.mcpElicitation)
++  if (typeof value !== 'object' || value === null) {
++    return {}
++  }
++  const userMcp = 'userMcp' in value ? value.userMcp : undefined
++  const mcpElicitation = 'mcpElicitation' in value ? value.mcpElicitation : undefined
++  const mode = CURSOR_SDK_MCP_ELICITATION_MODES.find((entry) => entry === mcpElicitation)
 +  return {
-+    ...(typeof record.userMcp === 'boolean' ? { userMcp: record.userMcp } : {}),
++    ...(typeof userMcp === 'boolean' ? { userMcp } : {}),
 +    ...(mode ? { mcpElicitation: mode } : {})
 +  }
 +}
@@ -514,7 +605,7 @@ index 0000000000000000000000000000000000000000..e9c121aa89b58f8b8b9749f2b7fe50c2
 +  }
 +}
 diff --git a/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts b/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
-index d344a17342f942e419716e968612a4373351107a..667b5885c831e3416e22a4f25d356361514ce463 100644
+index 64ea795d8729150d0d5639012dc8ca92be1ee9c5..c539fdba980050a2257c4247de2c214cf0f823d2 100644
 --- a/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
 +++ b/src/main/native-chat/agent-model-catalog/agent-model-catalog-input-stamp.ts
 @@ -15,7 +15,7 @@ import { agentModelCatalogScriptEntry } from './agent-model-catalog-script-entry
@@ -524,49 +615,32 @@ index d344a17342f942e419716e968612a4373351107a..667b5885c831e3416e22a4f25d356361
 -  /^(OPENAI|CODEX|ANTHROPIC|CLAUDE|OPENCODE|PI|GROK|XAI|GEMINI|GOOGLE|AWS|AZURE|ANTIGRAVITY|AGY)_|_(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|BASE_URL|ENDPOINT)$/i
 +  /^(OPENAI|CODEX|ANTHROPIC|CLAUDE|OPENCODE|PI|GROK|XAI|GEMINI|GOOGLE|AWS|AZURE|ANTIGRAVITY|AGY|CURSOR|ORCA_CURSOR_SDK)_|_(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|BASE_URL|ENDPOINT)$/i
  
- async function fileStamp(path: string, byContent = false): Promise<unknown> {
-   try {
+ async function fileStamp(
+   path: string,
 diff --git a/src/main/persistence/applying-settings/terminal-settings-migrations.ts b/src/main/persistence/applying-settings/terminal-settings-migrations.ts
-index 18d8bf51c99c87b83382c29b6eb518a9e4ae7f27..d579d651e4f03b8ec9586503194f485b8e961e7c 100644
+index 4f2d47216c16d4aa90ab52bf5b4f129d6d7530e5..6f01f25a05cd5a313df61f906d9344f8cc7b9732 100644
 --- a/src/main/persistence/applying-settings/terminal-settings-migrations.ts
 +++ b/src/main/persistence/applying-settings/terminal-settings-migrations.ts
 @@ -1,3 +1,4 @@
-+import { isLegacyCursorSdkCommand } from '../../cursor-sdk/cursor-sdk-legacy-command'
++import { migrateCursorSdkCommand } from '../../cursor-sdk/cursor-sdk-legacy-command'
  import { homedir } from 'node:os'
  import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
  import type { OrcaWorkspaceLayout } from '../../../shared/worktree/paths/orca-workspace-layout'
-@@ -149,6 +150,15 @@ function withoutRetiredAgyCommand(
-   return rest
- }
- 
-+function migrateCursorSdkCommand(overrides: GlobalSettings['agentCmdOverrides'] | undefined) {
-+  const cursor = overrides?.cursor
-+  if (!cursor || !isLegacyCursorSdkCommand(cursor)) {
-+    return overrides
-+  }
-+  const { cursor: _legacySdkCommand, ...rest } = overrides
-+  return { ...rest, 'cursor-sdk': rest['cursor-sdk'] ?? _legacySdkCommand }
-+}
-+
- export function stripRetiredGlobalSettings(
-   settings: Partial<GlobalSettings> | undefined
- ): Partial<GlobalSettings> {
-@@ -217,7 +227,9 @@ export function stripRetiredGlobalSettings(
+@@ -221,7 +222,8 @@ export function stripRetiredGlobalSettings(
        delete rest.automaticAccountSwitching
      }
    }
 -  const agentCmdOverrides = withoutRetiredAgyCommand(rest.agentCmdOverrides)
-+  const agentCmdOverrides = migrateCursorSdkCommand(
-+    withoutRetiredAgyCommand(rest.agentCmdOverrides)
-+  )
++  const currentOverrides = withoutRetiredAgyCommand(rest.agentCmdOverrides)
++  const agentCmdOverrides = migrateCursorSdkCommand(currentOverrides)
    return agentCmdOverrides === rest.agentCmdOverrides ? rest : { ...rest, agentCmdOverrides }
  }
  
 diff --git a/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts b/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
-index 736a60c5986d5607916e5e669183269dc688606a..22ba134e56ebffdbf9675dd79c370611236821f9 100644
+index 37deb540af8ec75bf0a2de6243f25a9624ea22b8..e70bf11a0d421c5dbcf627bd3c546206dd1e28a3 100644
 --- a/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
 +++ b/src/main/runtime/agent-session/naming/structured-chat-naming-runtime.ts
-@@ -73,13 +73,14 @@ export function structuredChatNamingDeps(
+@@ -77,13 +77,14 @@ export function structuredChatNamingDeps(
        })
        const useChatAgent = !recipe.agentId && !recipe.agentArgs?.trim()
        const log = { scope: 'conversation-name', sessionId: record.sessionId }
@@ -583,10 +657,10 @@ index 736a60c5986d5607916e5e669183269dc688606a..22ba134e56ebffdbf9675dd79c370611
            'kiro',
            'goose',
 diff --git a/src/main/runtime/rpc/callers/teammate-method-classes.json b/src/main/runtime/rpc/callers/teammate-method-classes.json
-index dfd9bbf2d4a41aaaca629b203ce2ab0dafff728d..15727c99c65ce2359e2c9922fb064f9a5a1f7e6e 100644
+index 258c0c16e9b6d0e5a310dda1452cf3d3447b3260..9fc2e492ad6b4cd78086d0cbbc3c1140bb99c699 100644
 --- a/src/main/runtime/rpc/callers/teammate-method-classes.json
 +++ b/src/main/runtime/rpc/callers/teammate-method-classes.json
-@@ -655,6 +655,8 @@
+@@ -667,6 +667,8 @@
      "accounts.beginClaudeSignIn",
      "accounts.cancelClaudeSignIn",
      "accounts.consumeCodexResetCredit",
@@ -726,10 +800,10 @@ index 0000000000000000000000000000000000000000..bf38763fc5e74632d805a8a0fb739c1c
 +  })
 +] as const
 diff --git a/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts b/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
-index 7bac5790fd4718ab463009e8a7c672274d426bee..27a67b4fb9eeb67c457ce4f40c6674f86f0c5bb7 100644
+index 4fcb26a7b87674be56da56e6ad339ebea2dd14fe..bb0f57a7440366184650167b057f861c74d17e44 100644
 --- a/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
 +++ b/src/main/runtime/rpc/methods/lazy-rpc-method-groups.ts
-@@ -93,13 +93,23 @@ export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
+@@ -94,13 +94,23 @@ export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
    group(
      ['accounts.'],
      async () => {
@@ -862,7 +936,7 @@ index 0000000000000000000000000000000000000000..df97615d12e9910fab5b3f38f2d6f061
 +  }
 +])
 diff --git a/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx b/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
-index 557bb67429fa9ec07b5085031b6501b0416fbeee..e16acbea2b50be0bb1e39c69dc37703bd70c1661 100644
+index 81fa3d2ec12852e001595836b2a93dd63af698fa..68193681101d65eda041b000eab9fd601ea9a173 100644
 --- a/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
 +++ b/src/renderer/src/components/settings/accounts/accounts-pane-usage-sections.tsx
 @@ -1,3 +1,4 @@
@@ -876,20 +950,20 @@ index 557bb67429fa9ec07b5085031b6501b0416fbeee..e16acbea2b50be0bb1e39c69dc37703b
  import { CopilotAccountsSection } from './providers/CopilotAccountsSection'
 +import { CursorSdkAccountsSection } from './providers/CursorSdkAccountsSection'
  import { CursorAccountsSection } from './providers/CursorAccountsSection'
+ import { RemoteCliUsageAccountsSection } from './providers/RemoteCliUsageAccountsSection'
  import { DeepSeekAccountsSection } from './usage/DeepSeekAccountsSection'
- import { MiniMaxAccountsSection } from './usage/MiniMaxAccountsSection'
-@@ -50,6 +52,9 @@ export function renderAccountsUsageSections(options: {
+@@ -62,6 +64,9 @@ export function renderAccountsUsageSections(options: {
          recordFeatureInteraction={recordFeatureInteraction}
        />
      ) : null,
 +    matchesSettingsSearch(searchQuery, getAccountsCursorSdkSearchEntries()) ? (
 +      <CursorSdkAccountsSection key={`cursor-sdk:${accountOwnerKey}`} host={usageCredentialHost} />
 +    ) : null,
-     readsOwnerGrokCursor && matchesSettingsSearch(searchQuery, getAccountsCursorSearchEntries()) ? (
-       <CursorAccountsSection key="cursor" />
-     ) : null,
+     matchesSettingsSearch(searchQuery, getAccountsCursorSearchEntries()) ? (
+       readsOwnerGrokCursor ? (
+         <CursorAccountsSection key="cursor" />
 diff --git a/src/renderer/src/components/settings/accounts/accounts-search.ts b/src/renderer/src/components/settings/accounts/accounts-search.ts
-index 6efb62097be75dc0b6cd87b3862d8af3246386f3..5f81448a6d0d87402d55da1ebe7d29b664539226 100644
+index 37b5be63630ac90335f029aa9147341bd15e4b99..fd97a1e4e3bbd69742035fd25d2797bc21d4dfcb 100644
 --- a/src/renderer/src/components/settings/accounts/accounts-search.ts
 +++ b/src/renderer/src/components/settings/accounts/accounts-search.ts
 @@ -1,3 +1,4 @@
@@ -897,7 +971,7 @@ index 6efb62097be75dc0b6cd87b3862d8af3246386f3..5f81448a6d0d87402d55da1ebe7d29b6
  import type { SettingsSearchEntry } from '../search/settings-search'
  import { translate } from '@/i18n/i18n'
  import { translateSearchKeyword } from '../search/settings-search-keywords'
-@@ -285,6 +286,7 @@ export const getAccountsPaneSearchEntries = createLocalizedCatalog((): SettingsS
+@@ -301,6 +302,7 @@ export const getAccountsPaneSearchEntries = createLocalizedCatalog((): SettingsS
    ...getAccountsAntigravitySearchEntries(),
    ...getAccountsGeminiSearchEntries(),
    ...getAccountsCursorSearchEntries(),
@@ -1236,10 +1310,10 @@ index 0000000000000000000000000000000000000000..5960e93f650a869c22854483e53aafa2
 +  )
 +}
 diff --git a/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx b/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
-index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a58e951cf 100644
+index 3c28beca54bb3486fa036f75f107cc7fc355f6f7..76d7e9526777e86d214972dda4dc696067d6793c 100644
 --- a/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
 +++ b/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
-@@ -42,6 +42,8 @@ const OPENS_AS_PLACEHOLDER: AgentOpensAs = { value: 'chat', cliMissing: false, o
+@@ -43,6 +43,8 @@ const OPENS_AS_PLACEHOLDER: AgentOpensAs = { value: 'chat', cliMissing: false, o
  
  export type AgentCatalogRowProps = {
    agentId: TuiAgent
@@ -1248,7 +1322,7 @@ index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a
    label: string
    homepageUrl: string
    defaultCmd: string
-@@ -83,6 +85,7 @@ export type AgentCatalogRowViewProps = AgentCatalogRowProps & {
+@@ -84,6 +86,7 @@ export type AgentCatalogRowViewProps = AgentCatalogRowProps & {
  
  export function AgentCatalogRow({
    agentId,
@@ -1256,7 +1330,19 @@ index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a
    label,
    homepageUrl,
    defaultCmd,
-@@ -120,7 +123,7 @@ export function AgentCatalogRow({
+@@ -126,11 +129,19 @@ export function AgentCatalogRow({
+         { agent: label, command: chatCommand }
+       )
+     : undefined
++  const defaultEnvInput = (
++    <AgentDefaultEnvInput
++      key={agentId}
++      defaultEnv={defaultEnv}
++      envOverride={envOverride}
++      onSaveEnv={onSaveEnv}
++    />
++  )
+   return (
      <div
        ref={rowRef}
        data-agent-opens-as={opensAs ? '' : undefined}
@@ -1265,7 +1351,7 @@ index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a
      >
        {/* Clicking the row's empty space expands it; its controls and the name button handle their own clicks. */}
        <div
-@@ -249,7 +252,7 @@ export function AgentCatalogRow({
+@@ -265,7 +276,7 @@ export function AgentCatalogRow({
                    onClick={openAppHttpLinkFromAnchor}
                    rel="noopener noreferrer"
                  >
@@ -1274,22 +1360,15 @@ index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a
                      ? t('auto.components.settings.AgentsPane.fe4d630c94', 'Docs')
                      : t('auto.components.settings.AgentsPane.f95b5c79b8', 'Install')}
                    <ExternalLink className="ml-auto size-3" />
-@@ -281,7 +284,26 @@ export function AgentCatalogRow({
+@@ -297,7 +308,19 @@ export function AgentCatalogRow({
              />
            )}
            {!isDetected && launchChoiceEditor?.(permissionRef)}
 -          {!isDetected && (
 +          {bundledChat && (
 +            <div>
-+              {environmentEditor ?? (
-+                <AgentDefaultEnvInput
-+                  key={agentId}
-+                  defaultEnv={defaultEnv}
-+                  envOverride={envOverride}
-+                  onSaveEnv={onSaveEnv}
-+                />
-+              )}
-+              <p className="mt-2 text-[11px] text-muted-foreground">
++              {environmentEditor ?? defaultEnvInput}
++              <p className="mt-2 text-2xs text-muted-foreground">
 +                {t(
 +                  'settings.agents.bundledChatHint',
 +                  '{{agent}} runs from the chat program bundled with Orca, so there is no CLI to install or override. Environment variables apply to its chats.',
@@ -1302,6 +1381,24 @@ index 99a54a34652be8e1c6349fbb93d9afd9ceeeb21f..91fca0372f8b0436e4b75474e3dc2b1a
              <div>
                <AgentCommandOverrideInput
                  key={cmdOverride ?? defaultCmd}
+@@ -360,16 +383,7 @@ export function AgentCatalogRow({
+                   />
+                 )}
+               </div>
+-              {environmentEditor ?? (
+-                <div className="mt-2">
+-                  <AgentDefaultEnvInput
+-                    key={agentId}
+-                    defaultEnv={defaultEnv}
+-                    envOverride={envOverride}
+-                    onSaveEnv={onSaveEnv}
+-                  />
+-                </div>
+-              )}
++              {environmentEditor ?? <div className="mt-2">{defaultEnvInput}</div>}
+               {sessionSourceHome && (
+                 <div className="mt-2">
+                   <AgentSessionSourceHomeInput
 diff --git a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
 index 04847e1b292b5e51cd2a297719f93248d361634f..0cfecfa3996158577a6550a0cd98aacc49051fb2 100644
 --- a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
@@ -1385,7 +1482,7 @@ index 0000000000000000000000000000000000000000..8cb60991afc797e5963fd33f108f0472
 +  return BUNDLED_CHAT_ONLY_AGENTS.has(agent)
 +}
 diff --git a/src/shared/agent-launch/catalog/tui-agent-config.ts b/src/shared/agent-launch/catalog/tui-agent-config.ts
-index 380b112939cae82bc66e13dd1fa6aa1def226764..c2a8f57b51ac000521112ea1da41ff42944181f7 100644
+index 99c85c65b1ebf5cb5606999a22612dd359719323..06b14f9ac8a84f2f5f5fd1c93c385c66d8f85c0a 100644
 --- a/src/shared/agent-launch/catalog/tui-agent-config.ts
 +++ b/src/shared/agent-launch/catalog/tui-agent-config.ts
 @@ -237,6 +237,7 @@ const TUI_AGENT_CONFIG_SOURCE: Record<TuiAgent, TuiAgentConfigSource> = {
@@ -1448,7 +1545,7 @@ index 50189d6720d664c0ad52beff5a8f2ca8d7531d99..7aa7476d95df5b8aab67fa30a2073a17
    'mistral-vibe': 'mistral.ai',
    'qwen-code': 'qwenlm.github.io',
 diff --git a/src/shared/agent-launch/catalog/tui-agent-selection.ts b/src/shared/agent-launch/catalog/tui-agent-selection.ts
-index 7539049fff00c81ca459bed9f8a6c6efeed7ae66..09547d5df0574d4a3f144ce8c7352348668c0843 100644
+index 018ada6467235b994b57214730fcd4f5cbb230e9..b473b9e38d0ee201a7932f738978871b16a3d00d 100644
 --- a/src/shared/agent-launch/catalog/tui-agent-selection.ts
 +++ b/src/shared/agent-launch/catalog/tui-agent-selection.ts
 @@ -59,6 +59,7 @@ export const TUI_AGENT_AUTO_PICK_ORDER = [
@@ -1485,6 +1582,18 @@ index 3f4b4fa6e4ebe8545d3c2c499ab00ed5735b4fb4..fc466ed345d8d4b4d683b67d497fde04
    const override = settings?.nativeChatProviders?.[agent]
    return typeof override === 'boolean' ? override : settings?.agentDefaultSurface === 'chat'
  }
+diff --git a/src/shared/agent-launch/permissions/agent-chat-permission-support.test.ts b/src/shared/agent-launch/permissions/agent-chat-permission-support.test.ts
+index b206b1ef34a6d89dc8cb1121399c7b70d422b5ac..bca5f1cb10e1ea5b28d7881dfe9f0ecd4006532c 100644
+--- a/src/shared/agent-launch/permissions/agent-chat-permission-support.test.ts
++++ b/src/shared/agent-launch/permissions/agent-chat-permission-support.test.ts
+@@ -57,6 +57,6 @@ describe('savedChatPermissionMode', () => {
+     }
+ 
+     expect(agentsWithModes).toHaveLength(23)
+-    expect(agentsWithoutModes).toEqual(['pi', 'aug'])
++    expect(agentsWithoutModes).toEqual(['cursor-sdk', 'pi', 'aug'])
+   })
+ })
 diff --git a/src/shared/agent-launch/permissions/agent-chat-permission-support.ts b/src/shared/agent-launch/permissions/agent-chat-permission-support.ts
 index bc28108262a778c8eb7fcdc9ce1329fa62ded73d..119eccace915f031cbe5c1659d8cbacc2fa3005c 100644
 --- a/src/shared/agent-launch/permissions/agent-chat-permission-support.ts
@@ -1506,7 +1615,7 @@ index bc28108262a778c8eb7fcdc9ce1329fa62ded73d..119eccace915f031cbe5c1659d8cbacc
    kiro: ACP_CHAT_PERMISSION_MODES,
    goose: ASK_WHEN_NEEDED_CHAT_PERMISSION_MODES,
 diff --git a/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts b/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
-index 43c5a2f6c4b78224ac63c65a63bee900b384d853..18fba6ebb0411eb31e61de38488c7c9479d4f171 100644
+index 912b95bbea5069860487825f75cb21b99023e16d..4f0fcd580933e718ecffe54df8b214ca9aa8ef3d 100644
 --- a/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
 +++ b/src/shared/agent-session/options/model-catalog/agent-model-catalog-ownership.ts
 @@ -9,7 +9,7 @@ export function unpickedFastModeIsOff(agent: string): boolean {
@@ -1543,7 +1652,7 @@ index 03523d6cae5ada76a6b13be72fc2b7d734f9dbf3..8b02ad53f1834aa7d9feff1bb7118073
    kimi: true,
    'mistral-vibe': true,
 diff --git a/src/shared/agent-status/presentation/agent-type-label.ts b/src/shared/agent-status/presentation/agent-type-label.ts
-index 8fa622c6e2999161a776cc967bc8ef3c37f9ac93..abdc633a5be2aef53e40572e6d45e3fe5d73b208 100644
+index 4da3691e526b4da33cfa1435a96c89adbfce608b..03352eed29f28a79cacb2747eccf6c18948c7df9 100644
 --- a/src/shared/agent-status/presentation/agent-type-label.ts
 +++ b/src/shared/agent-status/presentation/agent-type-label.ts
 @@ -21,6 +21,7 @@ const WELL_KNOWN_LABELS: Record<string, string> = {
@@ -1554,11 +1663,11 @@ index 8fa622c6e2999161a776cc967bc8ef3c37f9ac93..abdc633a5be2aef53e40572e6d45e3fe
    aider: 'Aider',
    pi: 'Pi',
    omp: 'OMP',
-diff --git a/src/shared/bots/bot-record-schemas.ts b/src/shared/bots/bot-record-schemas.ts
-index ba8e0efb7ee8eddbaf64d17279087542973d91e2..afc62f5476d5efb0e02d53511cc2c7203df5fded 100644
---- a/src/shared/bots/bot-record-schemas.ts
-+++ b/src/shared/bots/bot-record-schemas.ts
-@@ -32,6 +32,7 @@ export const BOT_AGENTS = [
+diff --git a/src/shared/bots/bot-agents.ts b/src/shared/bots/bot-agents.ts
+index 101f8c9ebe33d3fa81666bfc36c57e99adfca7bc..fc487f0f09cc60a90a107ff0e2bf80258eb5226e 100644
+--- a/src/shared/bots/bot-agents.ts
++++ b/src/shared/bots/bot-agents.ts
+@@ -14,6 +14,7 @@ export const BOT_AGENTS = [
    'omp',
    'pi',
    'cursor',
@@ -1579,7 +1688,7 @@ index 8e2eb664b29da23d29d8cf73023d95a7007293e8..e3c336d4d8ef14d70446726c1979624f
    'kimi',
    'kiro',
 diff --git a/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts b/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
-index d731f79f128c0401a5fcdd1e3a0b080bb320ab69..8e0d1055a468333ba413bb4639a46cecd3b319b6 100644
+index e4cc0d45ad8d6b0683bc7e4b64b0649260d7eb38..311f0ecae49176593a2be9d5606ff6dd780d7f2e 100644
 --- a/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
 +++ b/src/shared/native-chat/input/commands/native-chat-agent-profiles.ts
 @@ -69,6 +69,7 @@ const NATIVE_CHAT_AGENT_PROFILES: Record<NativeChatAgent, NativeChatAgentProfile
@@ -1632,10 +1741,10 @@ index 0000000000000000000000000000000000000000..63af1db00fcdaf893d2a5676e8460616
 +  mcpElicitation: CursorSdkMcpElicitationMode
 +}
 diff --git a/src/shared/rpc-contract/rpc-params-catalog.generated.ts b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
-index 24379e468935bcb05cf54c922e6fa11ac7b60e6a..12c5f2a3da7968a2ed8928b71ae1f15f7b2a33fc 100644
+index f541f16f663eb6ab46fd4bd439e0b42387651327..4f085ad9491d9fee917a7b6bcf55b4165a04dc4e 100644
 --- a/src/shared/rpc-contract/rpc-params-catalog.generated.ts
 +++ b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
-@@ -122,6 +122,10 @@ import {
+@@ -128,6 +128,10 @@ import {
    AntigravityLoginUnsubscribeParams,
    AntigravityUnheldTerminalsParams
  } from './accounts/antigravity-accounts-params'
@@ -1646,7 +1755,7 @@ index 24379e468935bcb05cf54c922e6fa11ac7b60e6a..12c5f2a3da7968a2ed8928b71ae1f15f
  import {
    UsageCredentialApiKeyParams,
    UsageCredentialSessionCookieParams
-@@ -1242,6 +1246,8 @@ export const RPC_PARAMS_BY_METHOD = {
+@@ -1293,6 +1297,8 @@ export const RPC_PARAMS_BY_METHOD = {
    'accounts.beginClaudeSignIn': BeginClaudeSignInParams,
    'accounts.cancelClaudeSignIn': FinishClaudeSignInParams,
    'accounts.consumeCodexResetCredit': ConsumeCodexResetCreditParams,
@@ -1668,7 +1777,7 @@ index f89007bb5ab1cf7ad02e430fa9830ef42e857404..f08ecaadaf8003ba5d883ac3fdba4b15
    kimi: 'kimi-code-cli',
    'mistral-vibe': 'mistral-vibe',
 diff --git a/src/shared/telemetry/schemas/telemetry-property-schemas.ts b/src/shared/telemetry/schemas/telemetry-property-schemas.ts
-index 0a8c530190eb749c9f0671ec244f91747e935d6d..9f8a97ad26cdbb8f27f2e3ff8fb814442f5faeb7 100644
+index 88002df82c85e16d0e99742f17b07f45df946cba..e106e7edcc68f4885e666ed31f1e1d3b05f30c13 100644
 --- a/src/shared/telemetry/schemas/telemetry-property-schemas.ts
 +++ b/src/shared/telemetry/schemas/telemetry-property-schemas.ts
 @@ -40,6 +40,7 @@ export const AGENT_KIND_VALUES = [
