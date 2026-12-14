@@ -157,7 +157,7 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
     const warming = workspaceOptions(session)
       .then(async (options) => {
         const platform = await createAgentPlatform({
-          localStore: agentStore(session.id),
+          localStore: session.store,
           workspaceRef: session.cwd
         })
         return platform.prewarmLocalWorkspace(options)
@@ -184,7 +184,7 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
       ...workspace,
       model,
       mode,
-      local: { ...workspace.local, store: agentStore(session.id) }
+      local: { ...workspace.local, store: session.store }
     }
     await closeAgent(session)
     if (closing) {
@@ -221,14 +221,18 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
   }
 
   async function closeSession(session) {
-    await Promise.all([closeAgent(session), session.releaseWarmup()])
+    try {
+      await Promise.all([closeAgent(session), session.releaseWarmup()])
+    } finally {
+      await session.store.dispose()
+    }
   }
 
   async function registerSession(session, client) {
-    // Start the workspace executor while the session requests the model catalog.
+    const models = await getCatalog()
+    session.store = await agentStore(session.id, session.cwd, session.created)
     session.releaseWarmup = warmWorkspace(session)
     try {
-      const models = await getCatalog()
       const previous = session.selection
       if (!previous) {
         session.selection = initialSelection(models, configuredModel)
@@ -249,7 +253,7 @@ export function createCursorAgent(access, account, { requiresKey = false } = {})
       sessions.set(session.id, session)
       return description
     } catch (error) {
-      void session.releaseWarmup()
+      await closeSession(session)
       throw error
     }
   }
